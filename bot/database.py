@@ -45,6 +45,16 @@ class UserGameSummary:
     receiver: Participant | None
 
 
+@dataclass(frozen=True)
+class PrizeWinner:
+    prize_key: str
+    user_id: int
+    full_name: str
+    username: str | None
+    chat_id: int
+    claimed_at: str
+
+
 SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
@@ -95,6 +105,15 @@ CREATE TABLE IF NOT EXISTS anon_messages (
     body TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS claimed_prizes (
+    prize_key TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    full_name TEXT NOT NULL,
+    username TEXT,
+    chat_id INTEGER NOT NULL,
+    claimed_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 """
 
@@ -438,3 +457,41 @@ class Database:
         await self.conn.commit()
         assert cursor.lastrowid is not None
         return cursor.lastrowid
+
+    async def claim_prize(
+        self,
+        prize_key: str,
+        user_id: int,
+        full_name: str,
+        username: str | None,
+        chat_id: int,
+    ) -> tuple[bool, PrizeWinner]:
+        """Atomically claim a one-time server-wide prize.
+
+        Returns (True, winner) if this caller won, or (False, existing_winner) if already claimed.
+        """
+        cursor = await self.conn.execute(
+            """
+            INSERT OR IGNORE INTO claimed_prizes (prize_key, user_id, full_name, username, chat_id)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (prize_key, user_id, full_name, username, chat_id),
+        )
+        await self.conn.commit()
+        won = cursor.rowcount > 0
+
+        row_cursor = await self.conn.execute(
+            "SELECT * FROM claimed_prizes WHERE prize_key = ?",
+            (prize_key,),
+        )
+        row = await row_cursor.fetchone()
+        assert row is not None
+        winner = PrizeWinner(
+            prize_key=row["prize_key"],
+            user_id=row["user_id"],
+            full_name=row["full_name"],
+            username=row["username"],
+            chat_id=row["chat_id"],
+            claimed_at=row["claimed_at"],
+        )
+        return won, winner

@@ -6,6 +6,7 @@ from aiogram import Router
 from aiogram.filters import Command
 from aiogram.types import Message
 
+from bot.database import Database
 from bot.formatting import format_user_link
 
 router = Router(name="fun")
@@ -175,8 +176,40 @@ async def cmd_nikita(message: Message) -> None:
     )
 
 
-@router.message(Command("2027", "fate", ignore_case=True))
-async def cmd_predict_2027(message: Message) -> None:
+@router.message(Command("2027", ignore_case=True))
+async def cmd_predict_2027(message: Message, db: Database) -> None:
+    if message.from_user is None:
+        return
+
+    won, winner = await db.claim_prize(
+        prize_key="first_2027",
+        user_id=message.from_user.id,
+        full_name=message.from_user.full_name,
+        username=message.from_user.username,
+        chat_id=message.chat.id,
+    )
+    if won:
+        await message.reply(
+            f"🎉🏆 <b>Вітаю, {_mention(message)}! Ти виграв 200 крон!</b> 💰\n\n"
+            "Ти був найпершим на сервері, хто написав <code>/2027</code>! "
+            "Роби скріншот і забирай приз в організатора 🎅🔥"
+        )
+        return
+
+    prophecy = secrets.choice(PREDICT_2027_JOKES).format(user=_mention(message))
+    if winner.chat_id == message.chat.id:
+        winner_link = format_user_link(
+            winner.user_id, winner.full_name, winner.username
+        )
+        footnote = f"\n\n<i>(А секретні 200 крон за перший /2027 уже забрав {winner_link} 😏)</i>"
+    else:
+        footnote = "\n\n<i>(А секретні 200 крон за перший /2027 уже встигли забрати раніше 😏)</i>"
+
+    await message.reply(prophecy + footnote)
+
+
+@router.message(Command("fate", ignore_case=True))
+async def cmd_fate(message: Message) -> None:
     if message.from_user is None:
         return
     await message.reply(

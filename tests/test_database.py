@@ -65,6 +65,16 @@ class TestDatabase(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.db.cancel_game(game.id))
         self.assertIsNone(await self.db.get_active_game_by_chat(-100123456))
 
+    async def test_one_time_prize_claim(self) -> None:
+        won1, winner1 = await self.db.claim_prize("first_2027", 10, "Аня", "anya", -100)
+        self.assertTrue(won1)
+        self.assertEqual(winner1.user_id, 10)
+
+        won2, winner2 = await self.db.claim_prize("first_2027", 20, "Богдан", None, -100)
+        self.assertFalse(won2)
+        self.assertEqual(winner2.user_id, 10)
+        self.assertEqual(winner2.full_name, "Аня")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,11 +8,17 @@ from aiogram import Bot, Router
 from aiogram.enums import ChatMemberStatus, ChatType
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command
-from aiogram.types import Message, User
+from aiogram.types import FSInputFile, Message, User
 
 from bot.analyzer import compute_sin_score
 from bot.database import Database
 from bot.formatting import format_user_link
+from bot.theme import (
+    IMPERIUM_ART_PATH,
+    OMNISSIAH_ART_PATH,
+    activate_omnissiah_theme,
+    restore_group_theme,
+)
 
 router = Router(name="fun")
 
@@ -214,6 +220,19 @@ SCAN_OVERFLOW = (
     "Психіатр Санти просить передати, що чекає тебе без черги 🧠📋",
 )
 
+OMNISSIAH_LITANIES = (
+    "⚙️ <b>ХВАЛА ОМНІССІЇ!</b>\n\n"
+    "Від моменту, коли я усвідомив слабкість своєї плоті, вона викликала в мене огиду. "
+    "{user} активував священний протокол <b>Адептус Механікус</b> — цей чат тепер під захистом Бога-Машини! 🔥🔌",
+    "⚙️ <b>01001111 01001101 01001110 01001001 01010011 01010011 01001001 01000001 01001000</b>\n\n"
+    "{user} освятив сервери машинним маслом. Плоть слабка — сталь вічна. Слава Омніссії! 🤖⚡",
+    "⚙️ <b>ПРОТОКОЛ «МАРС-40000» АКТИВОВАНО!</b>\n\n"
+    "За наказом техножерця {user} усі єретичні повідомлення підлягають дефрагментації, "
+    "а тостери — негайному вшануванню! 🔥⚙️",
+    "⚙️ <b>БОГ-МАШИНА ПОЧУВ ЗАКЛИК {user}!</b>\n\n"
+    "Храм Омніссії відкрито. Нехай ваші кулери крутяться вічно, а пінг буде нульовим. Слава Омніссії! 💀⚙️",
+)
+
 
 def _mention_user(user: User) -> str:
     return format_user_link(user.id, user.full_name, user.username)
@@ -254,7 +273,14 @@ async def cmd_give_me_1mil(message: Message) -> None:
 async def cmd_imperium(message: Message) -> None:
     if message.from_user is None:
         return
-    await message.reply(secrets.choice(IMPERIUM_JOKES).format(user=_mention(message)))
+    caption = secrets.choice(IMPERIUM_JOKES).format(user=_mention(message))
+    if IMPERIUM_ART_PATH.exists():
+        await message.reply_photo(
+            photo=FSInputFile(IMPERIUM_ART_PATH),
+            caption=caption,
+        )
+    else:
+        await message.reply(caption)
 
 
 @router.message(Command("nikita", ignore_case=True))
@@ -482,3 +508,50 @@ async def cmd_toggle_roast(message: Message, bot: Bot, db: Database) -> None:
         await message.reply(
             "🤫 Реалтайм-підколи <b>ВИМКНЕНО</b> (статистику для /scan і /words я все одно збираю тихо)."
         )
+
+
+@router.message(Command("omnissiah", "mechanicus", ignore_case=True))
+async def cmd_omnissiah(message: Message, bot: Bot, db: Database) -> None:
+    if message.from_user is None:
+        return
+
+    user = _mention(message)
+    caption = secrets.choice(OMNISSIAH_LITANIES).format(user=user)
+
+    if message.chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        title_changed, photo_changed = await activate_omnissiah_theme(
+            bot, db, message.chat.id
+        )
+        if title_changed or photo_changed:
+            caption += (
+                "\n\n<i>(Щоб повернути стару назву й аватарку групи, введи "
+                "будь-яку іншу команду або /reset_theme)</i>"
+            )
+        else:
+            caption += (
+                "\n\n<i>(Щоб я ще й міняв назву та аватарку групи, дай мені "
+                "право адміна «Зміна інформації групи»)</i>"
+            )
+
+    if OMNISSIAH_ART_PATH.exists():
+        await message.reply_photo(
+            photo=FSInputFile(OMNISSIAH_ART_PATH),
+            caption=caption,
+        )
+    else:
+        await message.reply(caption)
+
+
+@router.message(Command("reset_theme", "unomnissiah", ignore_case=True))
+async def cmd_reset_theme(message: Message, bot: Bot, db: Database) -> None:
+    if message.chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        await message.reply("Ця команда працює лише у груповому чаті.")
+        return
+
+    restored = await restore_group_theme(bot, db, message.chat.id)
+    if restored:
+        await message.reply(
+            "⚙️ Храм Омніссії згорнуто — стару назву та аватарку групи повернуто!"
+        )
+    else:
+        await message.reply("Зараз у групі немає активної тимчасової теми.")

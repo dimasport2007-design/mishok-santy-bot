@@ -68,6 +68,14 @@ class UserChatStats:
     caps_count: int
 
 
+@dataclass(frozen=True)
+class GroupThemeBackup:
+    chat_id: int
+    theme_name: str
+    original_title: str | None
+    original_photo: bytes | None
+
+
 SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
@@ -153,6 +161,14 @@ CREATE TABLE IF NOT EXISTS chat_user_words (
 CREATE TABLE IF NOT EXISTS chat_settings (
     chat_id INTEGER PRIMARY KEY,
     roast_enabled INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS group_theme_state (
+    chat_id INTEGER PRIMARY KEY,
+    theme_name TEXT NOT NULL,
+    original_title TEXT,
+    original_photo BLOB,
+    activated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 """
 
@@ -633,3 +649,46 @@ class Database:
             (chat_id, 1 if enabled else 0),
         )
         await self.conn.commit()
+
+    async def get_active_theme(self, chat_id: int) -> GroupThemeBackup | None:
+        cursor = await self.conn.execute(
+            "SELECT * FROM group_theme_state WHERE chat_id = ?",
+            (chat_id,),
+        )
+        row = await cursor.fetchone()
+        if not row:
+            return None
+        return GroupThemeBackup(
+            chat_id=row["chat_id"],
+            theme_name=row["theme_name"],
+            original_title=row["original_title"],
+            original_photo=row["original_photo"],
+        )
+
+    async def save_active_theme(
+        self,
+        chat_id: int,
+        theme_name: str,
+        original_title: str | None,
+        original_photo: bytes | None,
+    ) -> None:
+        await self.conn.execute(
+            """
+            INSERT INTO group_theme_state (chat_id, theme_name, original_title, original_photo, activated_at)
+            VALUES (?, ?, ?, ?, datetime('now'))
+            ON CONFLICT(chat_id) DO NOTHING
+            """,
+            (chat_id, theme_name, original_title, original_photo),
+        )
+        await self.conn.commit()
+
+    async def pop_active_theme(self, chat_id: int) -> GroupThemeBackup | None:
+        backup = await self.get_active_theme(chat_id)
+        if backup is None:
+            return None
+        await self.conn.execute(
+            "DELETE FROM group_theme_state WHERE chat_id = ?",
+            (chat_id,),
+        )
+        await self.conn.commit()
+        return backup

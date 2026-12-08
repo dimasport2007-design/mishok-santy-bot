@@ -16,6 +16,7 @@ from aiogram.types import (
 from bot.config import load_config
 from bot.database import Database
 from bot.handlers import fun_router, group_router, observer_router, private_router
+from bot.theme import ThemeAutoRestoreMiddleware
 
 
 async def _register_commands(bot: Bot) -> None:
@@ -54,6 +55,7 @@ async def run_bot() -> None:
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     dp = Dispatcher(storage=MemoryStorage())
+    dp.message.outer_middleware(ThemeAutoRestoreMiddleware())
     dp.include_router(fun_router)
     dp.include_router(group_router)
     dp.include_router(private_router)

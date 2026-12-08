@@ -117,6 +117,19 @@ class TestDatabase(unittest.IsolatedAsyncioTestCase):
         top = await self.db.get_user_top_words(-500, 7, limit=3)
         self.assertEqual(top[0], ("піца", 3))
 
+    async def test_group_theme_backup_and_restore(self) -> None:
+        self.assertIsNone(await self.db.get_active_theme(-777))
+        await self.db.save_active_theme(-777, "omnissiah", "Друзі", b"\xff\xd8\xffdemo")
+        # Re-activating must NOT overwrite the original backup
+        await self.db.save_active_theme(-777, "omnissiah", "⚙️ Храм Омніссії", b"other")
+
+        backup = await self.db.pop_active_theme(-777)
+        self.assertIsNotNone(backup)
+        assert backup is not None
+        self.assertEqual(backup.original_title, "Друзі")
+        self.assertEqual(backup.original_photo, b"\xff\xd8\xffdemo")
+        self.assertIsNone(await self.db.get_active_theme(-777))
+
 
 if __name__ == "__main__":
     unittest.main()

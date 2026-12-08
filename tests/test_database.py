@@ -80,6 +80,43 @@ class TestDatabase(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(won3)
         self.assertEqual(winner3.user_id, 20)
 
+    async def test_chat_stats_words_and_roast_toggle(self) -> None:
+        self.assertTrue(await self.db.is_roast_enabled(-500))
+        await self.db.set_roast_enabled(-500, False)
+        self.assertFalse(await self.db.is_roast_enabled(-500))
+
+        await self.db.record_user_message(
+            chat_id=-500,
+            user_id=7,
+            full_name="Іван",
+            username="ivan",
+            swear_delta=2,
+            typo_delta=1,
+            caps_delta=1,
+            words=["піца", "піца", "санта"],
+        )
+        await self.db.record_user_message(
+            chat_id=-500,
+            user_id=7,
+            full_name="Іван",
+            username="ivan",
+            swear_delta=0,
+            typo_delta=2,
+            caps_delta=0,
+            words=["піца", "крони"],
+        )
+
+        stats = await self.db.get_user_chat_stats(-500, 7)
+        self.assertIsNotNone(stats)
+        assert stats is not None
+        self.assertEqual(stats.messages_count, 2)
+        self.assertEqual(stats.swear_count, 2)
+        self.assertEqual(stats.typo_count, 3)
+        self.assertEqual(stats.caps_count, 1)
+
+        top = await self.db.get_user_top_words(-500, 7, limit=3)
+        self.assertEqual(top[0], ("піца", 3))
+
 
 if __name__ == "__main__":
     unittest.main()

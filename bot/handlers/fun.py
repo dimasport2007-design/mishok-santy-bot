@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+from html import escape
 
-from aiogram import Router
-from aiogram.exceptions import TelegramBadRequest
+from aiogram import Bot, Router
+from aiogram.enums import ChatMemberStatus, ChatType
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command
-from aiogram.types import Message
+from aiogram.types import Message, User
 
+from bot.analyzer import compute_sin_score
 from bot.database import Database
 from bot.formatting import format_user_link
 
@@ -212,13 +215,23 @@ SCAN_OVERFLOW = (
 )
 
 
+def _mention_user(user: User) -> str:
+    return format_user_link(user.id, user.full_name, user.username)
+
+
 def _mention(message: Message) -> str:
     assert message.from_user is not None
-    return format_user_link(
-        message.from_user.id,
-        message.from_user.full_name,
-        message.from_user.username,
-    )
+    return _mention_user(message.from_user)
+
+
+def _resolve_target_user(message: Message) -> User | None:
+    if (
+        message.reply_to_message is not None
+        and message.reply_to_message.from_user is not None
+        and not message.reply_to_message.from_user.is_bot
+    ):
+        return message.reply_to_message.from_user
+    return message.from_user
 
 
 @router.message(Command("sosat", ignore_case=True))
@@ -335,18 +348,36 @@ async def cmd_roulette(message: Message) -> None:
 
 
 @router.message(Command("scan", "skan", ignore_case=True))
-async def cmd_scan(message: Message) -> None:
-    if message.from_user is None:
+async def cmd_scan(message: Message, db: Database) -> None:
+    target = _resolve_target_user(message)
+    if target is None:
         return
 
-    user = _mention(message)
+    user = _mention_user(target)
     status = await message.reply(
-        f"📡 Сканую карму та гріхи {user} за цей рік...\n<code>[███░░░░░░░] 30%</code>"
+        f"📡 Сканую карму, повідомлення та гріхи {user}...\n<code>[███░░░░░░░] 30%</code>"
     )
     await asyncio.sleep(0.8)
 
-    # ~12% chance of critical overflow (1000%..9999% + "found in database")
-    is_overflow = secrets.randbelow(100) < 12
+    stats = await db.get_user_chat_stats(message.chat.id, target.id)
+    top_words = await db.get_user_top_words(message.chat.id, target.id, limit=5)
+
+    has_real_stats = stats is not None and stats.messages_count > 0
+    real_score = (
+        compute_sin_score(
+            messages_count=stats.messages_count,
+            swear_count=stats.swear_count,
+            typo_count=stats.typo_count,
+            caps_count=stats.caps_count,
+        )
+        if has_real_stats and stats is not None
+        else None
+    )
+
+    # Rare overflow (~12%, or ~35% if real chat behavior is wild >= 80%)
+    overflow_chance = 35 if (real_score is not None and real_score >= 80) else 12
+    is_overflow = secrets.randbelow(100) < overflow_chance
+
     if is_overflow:
         if not await _safe_edit(
             status,
@@ -363,7 +394,7 @@ async def cmd_scan(message: Message) -> None:
         ):
             return
         await asyncio.sleep(0.8)
-        score = secrets.randbelow(101)
+        score = real_score if real_score is not None else secrets.randbelow(101)
         if score <= 25:
             verdict = secrets.choice(SCAN_LOW).format(user=user, score=score)
         elif score <= 65:
@@ -371,4 +402,83 @@ async def cmd_scan(message: Message) -> None:
         else:
             verdict = secrets.choice(SCAN_HIGH).format(user=user, score=score)
 
+    if has_real_stats and stats is not None:
+        if top_words:
+            words_str = ", ".join(
+                f"«{escape(w)}» ({cnt})" for w, cnt in top_words
+            )
+        else:
+            words_str = "<i>ще збираю...</i>"
+
+        dossier = (
+            "\n\n📊 <b>Реальне досьє з цього чату:</b>\n"
+            f"• Повідомлень: <b>{stats.messages_count}</b>\n"
+            f"• Матюків: <b>{stats.swear_count}</b>\n"
+            f"• Помилок у словах: <b>{stats.typo_count}</b>\n"
+            f"• Криків CAPS LOCK: <b>{stats.caps_count}</b>\n"
+            f"• Улюблені слова: {words_str}"
+        )
+        verdict += dossier
+    elif message.chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        verdict += (
+            "\n\n<i>ℹ️ Поки що в базі 0 повідомлень від цього учасника. "
+            "Пишіть у чат — і наступний /scan покаже реальні мати, помилки й улюблені слова!</i>"
+        )
+
     await _safe_edit(status, verdict)
+
+
+@router.message(Command("words", "topwords", "slova", ignore_case=True))
+async def cmd_words(message: Message, db: Database) -> None:
+    target = _resolve_target_user(message)
+    if target is None:
+        return
+
+    user = _mention_user(target)
+    top_words = await db.get_user_top_words(message.chat.id, target.id, limit=10)
+    if not top_words:
+        await message.reply(
+            f"📖 Для {user} поки що немає зібраних слів у цьому чаті. "
+            "Поспілкуйтеся трохи в групі, і я покажу топ улюблених слів!"
+        )
+        return
+
+    lines = [
+        f"{idx}. «<b>{escape(word)}</b>» — {cnt} раз(ів)"
+        for idx, (word, cnt) in enumerate(top_words, start=1)
+    ]
+    await message.reply(
+        f"💬 <b>Топ улюблених слів {user} у цьому чаті:</b>\n\n" + "\n".join(lines)
+    )
+
+
+@router.message(Command("roast", ignore_case=True))
+async def cmd_toggle_roast(message: Message, bot: Bot, db: Database) -> None:
+    if message.from_user is None:
+        return
+    if message.chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        await message.reply("Команда /roast працює лише у груповому чаті.")
+        return
+
+    try:
+        member = await bot.get_chat_member(message.chat.id, message.from_user.id)
+        is_admin = member.status in {ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR}
+    except TelegramAPIError:
+        is_admin = False
+
+    if not is_admin:
+        await message.reply("Вмикати або вимикати авто-підколи може лише адмін групи.")
+        return
+
+    currently_enabled = await db.is_roast_enabled(message.chat.id)
+    new_state = not currently_enabled
+    await db.set_roast_enabled(message.chat.id, new_state)
+
+    if new_state:
+        await message.reply(
+            "🔥 Реалтайм-підколи за помилки, мати та CAPS <b>УВІМКНЕНО</b>!"
+        )
+    else:
+        await message.reply(
+            "🤫 Реалтайм-підколи <b>ВИМКНЕНО</b> (статистику для /scan і /words я все одно збираю тихо)."
+        )

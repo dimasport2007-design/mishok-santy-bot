@@ -15,7 +15,7 @@ from aiogram.types import (
 
 from bot.config import load_config
 from bot.database import Database
-from bot.handlers import fun_router, group_router, private_router
+from bot.handlers import fun_router, group_router, observer_router, private_router
 
 
 async def _register_commands(bot: Bot) -> None:
@@ -57,6 +57,7 @@ async def run_bot() -> None:
     dp.include_router(fun_router)
     dp.include_router(group_router)
     dp.include_router(private_router)
+    dp.include_router(observer_router)
 
     try:
         me = await bot.get_me()

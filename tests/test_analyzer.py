@@ -1,0 +1,47 @@
+import unittest
+
+from bot.analyzer import analyze_message, compute_sin_score
+
+
+class TestAnalyzer(unittest.TestCase):
+    def test_detects_typos_across_ua_ru_en(self) -> None:
+        res_ua = analyze_message("Нажаль будьласка зроби це")
+        self.assertEqual(
+            [(t.word.lower(), t.suggestion) for t in res_ua.typos],
+            [("нажаль", "на жаль"), ("будьласка", "будь ласка")],
+        )
+
+        res_ru = analyze_message("Извени, я не успел зделать вообщем")
+        self.assertEqual(len(res_ru.typos), 3)
+
+        res_en = analyze_message("I will definately recieve it tommorow")
+        self.assertEqual(len(res_en.typos), 3)
+
+    def test_detects_mixed_script_and_repeated_consonants(self) -> None:
+        res = analyze_message("привet всім, кккак справи аааааа")
+        typo_words = [t.word for t in res.typos]
+        self.assertIn("привet", typo_words)
+        self.assertIn("кккак", typo_words)
+        # Elongated vowels ("аааааа") should NOT be flagged as typos
+        self.assertNotIn("аааааа", typo_words)
+
+    def test_detects_swears_and_caps(self) -> None:
+        res = analyze_message("БЛЯТЬ ЩО ЦЕ ВЗАГАЛІ ТАКЕ FUCK")
+        self.assertGreaterEqual(len(res.swears), 2)
+        self.assertTrue(res.is_caps)
+
+    def test_favorite_words_exclude_stop_words(self) -> None:
+        res = analyze_message("Це просто дуже смачна піца і піца для мене")
+        self.assertIn("піца", res.favorite_candidates)
+        self.assertNotIn("просто", res.favorite_candidates)
+        self.assertNotIn("дуже", res.favorite_candidates)
+
+    def test_sin_score_scales_with_behavior(self) -> None:
+        clean = compute_sin_score(messages_count=20, swear_count=0, typo_count=0, caps_count=0)
+        chaotic = compute_sin_score(messages_count=20, swear_count=15, typo_count=10, caps_count=5)
+        self.assertLess(clean, 10)
+        self.assertGreater(chaotic, 80)
+
+
+if __name__ == "__main__":
+    unittest.main()

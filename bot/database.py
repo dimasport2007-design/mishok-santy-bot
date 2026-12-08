@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -53,6 +54,18 @@ class PrizeWinner:
     username: str | None
     chat_id: int
     claimed_at: str
+
+
+@dataclass(frozen=True)
+class UserChatStats:
+    chat_id: int
+    user_id: int
+    full_name: str
+    username: str | None
+    messages_count: int
+    swear_count: int
+    typo_count: int
+    caps_count: int
 
 
 SCHEMA_SQL = """
@@ -114,6 +127,32 @@ CREATE TABLE IF NOT EXISTS claimed_prizes (
     username TEXT,
     chat_id INTEGER NOT NULL,
     claimed_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS chat_user_stats (
+    chat_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    full_name TEXT NOT NULL,
+    username TEXT,
+    messages_count INTEGER NOT NULL DEFAULT 0,
+    swear_count INTEGER NOT NULL DEFAULT 0,
+    typo_count INTEGER NOT NULL DEFAULT 0,
+    caps_count INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (chat_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS chat_user_words (
+    chat_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    word TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (chat_id, user_id, word)
+);
+
+CREATE TABLE IF NOT EXISTS chat_settings (
+    chat_id INTEGER PRIMARY KEY,
+    roast_enabled INTEGER NOT NULL DEFAULT 1
 );
 """
 
@@ -495,3 +534,102 @@ class Database:
             claimed_at=row["claimed_at"],
         )
         return won, winner
+
+    async def record_user_message(
+        self,
+        chat_id: int,
+        user_id: int,
+        full_name: str,
+        username: str | None,
+        swear_delta: int,
+        typo_delta: int,
+        caps_delta: int,
+        words: list[str],
+    ) -> None:
+        await self.conn.execute(
+            """
+            INSERT INTO chat_user_stats (
+                chat_id, user_id, full_name, username,
+                messages_count, swear_count, typo_count, caps_count, updated_at
+            )
+            VALUES (?, ?, ?, ?, 1, ?, ?, ?, datetime('now'))
+            ON CONFLICT(chat_id, user_id) DO UPDATE SET
+                full_name = excluded.full_name,
+                username = excluded.username,
+                messages_count = chat_user_stats.messages_count + 1,
+                swear_count = chat_user_stats.swear_count + excluded.swear_count,
+                typo_count = chat_user_stats.typo_count + excluded.typo_count,
+                caps_count = chat_user_stats.caps_count + excluded.caps_count,
+                updated_at = datetime('now')
+            """,
+            (chat_id, user_id, full_name, username, swear_delta, typo_delta, caps_delta),
+        )
+
+        if words:
+            word_counts = Counter(words)
+            await self.conn.executemany(
+                """
+                INSERT INTO chat_user_words (chat_id, user_id, word, count)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(chat_id, user_id, word) DO UPDATE SET
+                    count = chat_user_words.count + excluded.count
+                """,
+                [(chat_id, user_id, w, cnt) for w, cnt in word_counts.items()],
+            )
+
+        await self.conn.commit()
+
+    async def get_user_chat_stats(
+        self, chat_id: int, user_id: int
+    ) -> UserChatStats | None:
+        cursor = await self.conn.execute(
+            "SELECT * FROM chat_user_stats WHERE chat_id = ? AND user_id = ?",
+            (chat_id, user_id),
+        )
+        row = await cursor.fetchone()
+        if not row:
+            return None
+        return UserChatStats(
+            chat_id=row["chat_id"],
+            user_id=row["user_id"],
+            full_name=row["full_name"],
+            username=row["username"],
+            messages_count=row["messages_count"],
+            swear_count=row["swear_count"],
+            typo_count=row["typo_count"],
+            caps_count=row["caps_count"],
+        )
+
+    async def get_user_top_words(
+        self, chat_id: int, user_id: int, limit: int = 5
+    ) -> list[tuple[str, int]]:
+        cursor = await self.conn.execute(
+            """
+            SELECT word, count FROM chat_user_words
+            WHERE chat_id = ? AND user_id = ?
+            ORDER BY count DESC, word ASC
+            LIMIT ?
+            """,
+            (chat_id, user_id, limit),
+        )
+        rows = await cursor.fetchall()
+        return [(row["word"], row["count"]) for row in rows]
+
+    async def is_roast_enabled(self, chat_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "SELECT roast_enabled FROM chat_settings WHERE chat_id = ?",
+            (chat_id,),
+        )
+        row = await cursor.fetchone()
+        return True if row is None else bool(row["roast_enabled"])
+
+    async def set_roast_enabled(self, chat_id: int, enabled: bool) -> None:
+        await self.conn.execute(
+            """
+            INSERT INTO chat_settings (chat_id, roast_enabled)
+            VALUES (?, ?)
+            ON CONFLICT(chat_id) DO UPDATE SET roast_enabled = excluded.roast_enabled
+            """,
+            (chat_id, 1 if enabled else 0),
+        )
+        await self.conn.commit()

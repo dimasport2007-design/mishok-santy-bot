@@ -616,6 +616,38 @@ class Database:
             caps_count=row["caps_count"],
         )
 
+    async def find_user_in_chat(
+        self, chat_id: int, query: str
+    ) -> UserChatStats | None:
+        cleaned = query.strip().lstrip("@").lower()
+        if not cleaned:
+            return None
+        cursor = await self.conn.execute(
+            "SELECT * FROM chat_user_stats WHERE chat_id = ?",
+            (chat_id,),
+        )
+        rows = await cursor.fetchall()
+        # Exact username or full_name match first, then substring match
+        partial_match: UserChatStats | None = None
+        for row in rows:
+            stats = UserChatStats(
+                chat_id=row["chat_id"],
+                user_id=row["user_id"],
+                full_name=row["full_name"],
+                username=row["username"],
+                messages_count=row["messages_count"],
+                swear_count=row["swear_count"],
+                typo_count=row["typo_count"],
+                caps_count=row["caps_count"],
+            )
+            uname = (stats.username or "").lower()
+            fname = stats.full_name.lower()
+            if cleaned == uname or cleaned == fname:
+                return stats
+            if partial_match is None and (cleaned in fname or (uname and cleaned in uname)):
+                partial_match = stats
+        return partial_match
+
     async def get_user_top_words(
         self, chat_id: int, user_id: int, limit: int = 5
     ) -> list[tuple[str, int]]:

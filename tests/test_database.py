@@ -117,6 +117,16 @@ class TestDatabase(unittest.IsolatedAsyncioTestCase):
         top = await self.db.get_user_top_words(-500, 7, limit=3)
         self.assertEqual(top[0], ("піца", 3))
 
+        found_by_name = await self.db.find_user_in_chat(-500, "іван")
+        self.assertIsNotNone(found_by_name)
+        assert found_by_name is not None
+        self.assertEqual(found_by_name.user_id, 7)
+
+        found_by_username = await self.db.find_user_in_chat(-500, "@IVAN")
+        self.assertIsNotNone(found_by_username)
+        assert found_by_username is not None
+        self.assertEqual(found_by_username.user_id, 7)
+
     async def test_group_theme_backup_and_restore(self) -> None:
         self.assertIsNone(await self.db.get_active_theme(-777))
         await self.db.save_active_theme(-777, "omnissiah", "Друзі", b"\xff\xd8\xffdemo")

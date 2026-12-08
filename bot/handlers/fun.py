@@ -5,9 +5,9 @@ import secrets
 from html import escape
 
 from aiogram import Bot, Router
-from aiogram.enums import ChatMemberStatus, ChatType
+from aiogram.enums import ChatMemberStatus, ChatType, MessageEntityType
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
-from aiogram.filters import Command
+from aiogram.filters import Command, CommandObject
 from aiogram.types import FSInputFile, Message, User
 
 from bot.analyzer import compute_sin_score
@@ -242,14 +242,33 @@ def _mention(message: Message) -> str:
     return _mention_user(message.from_user)
 
 
-def _resolve_target_user(message: Message) -> User | None:
+async def _resolve_target_info(
+    message: Message, command: CommandObject, db: Database
+) -> tuple[int, str, str | None] | None:
+    """Resolve target (user_id, full_name, username) from reply, text_mention, args, or sender."""
     if (
         message.reply_to_message is not None
         and message.reply_to_message.from_user is not None
         and not message.reply_to_message.from_user.is_bot
     ):
-        return message.reply_to_message.from_user
-    return message.from_user
+        u = message.reply_to_message.from_user
+        return u.id, u.full_name, u.username
+
+    if message.entities:
+        for ent in message.entities:
+            if ent.type == MessageEntityType.TEXT_MENTION and ent.user is not None and not ent.user.is_bot:
+                return ent.user.id, ent.user.full_name, ent.user.username
+
+    args = (command.args or "").strip()
+    if args:
+        found = await db.find_user_in_chat(message.chat.id, args)
+        if found is not None:
+            return found.user_id, found.full_name, found.username
+        return None
+
+    if message.from_user is None:
+        return None
+    return message.from_user.id, message.from_user.full_name, message.from_user.username
 
 
 @router.message(Command("sosat", ignore_case=True))
@@ -374,19 +393,26 @@ async def cmd_roulette(message: Message) -> None:
 
 
 @router.message(Command("scan", "skan", ignore_case=True))
-async def cmd_scan(message: Message, db: Database) -> None:
-    target = _resolve_target_user(message)
+async def cmd_scan(message: Message, command: CommandObject, db: Database) -> None:
+    target = await _resolve_target_info(message, command, db)
     if target is None:
+        query = (command.args or "").strip()
+        if query:
+            await message.reply(
+                f"Не знайшов учасника «<b>{escape(query)}</b>» у базі цього чату.\n"
+                "Спробуй відповісти командою /scan прямо на його повідомлення!"
+            )
         return
 
-    user = _mention_user(target)
+    target_id, target_name, target_username = target
+    user = format_user_link(target_id, target_name, target_username)
     status = await message.reply(
         f"📡 Сканую карму, повідомлення та гріхи {user}...\n<code>[███░░░░░░░] 30%</code>"
     )
     await asyncio.sleep(0.8)
 
-    stats = await db.get_user_chat_stats(message.chat.id, target.id)
-    top_words = await db.get_user_top_words(message.chat.id, target.id, limit=5)
+    stats = await db.get_user_chat_stats(message.chat.id, target_id)
+    top_words = await db.get_user_top_words(message.chat.id, target_id, limit=5)
 
     has_real_stats = stats is not None and stats.messages_count > 0
     real_score = (
@@ -455,13 +481,20 @@ async def cmd_scan(message: Message, db: Database) -> None:
 
 
 @router.message(Command("words", "topwords", "slova", ignore_case=True))
-async def cmd_words(message: Message, db: Database) -> None:
-    target = _resolve_target_user(message)
+async def cmd_words(message: Message, command: CommandObject, db: Database) -> None:
+    target = await _resolve_target_info(message, command, db)
     if target is None:
+        query = (command.args or "").strip()
+        if query:
+            await message.reply(
+                f"Не знайшов учасника «<b>{escape(query)}</b>» у базі цього чату.\n"
+                "Спробуй відповісти командою /words прямо на його повідомлення!"
+            )
         return
 
-    user = _mention_user(target)
-    top_words = await db.get_user_top_words(message.chat.id, target.id, limit=10)
+    target_id, target_name, target_username = target
+    user = format_user_link(target_id, target_name, target_username)
+    top_words = await db.get_user_top_words(message.chat.id, target_id, limit=10)
     if not top_words:
         await message.reply(
             f"📖 Для {user} поки що немає зібраних слів у цьому чаті. "

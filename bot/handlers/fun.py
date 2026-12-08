@@ -14,9 +14,8 @@ from bot.analyzer import compute_sin_score
 from bot.database import Database
 from bot.formatting import format_user_link
 from bot.theme import (
-    IMPERIUM_ART_PATH,
-    OMNISSIAH_ART_PATH,
     activate_omnissiah_theme,
+    pick_warhammer_art,
     restore_group_theme,
 )
 
@@ -274,9 +273,10 @@ async def cmd_imperium(message: Message) -> None:
     if message.from_user is None:
         return
     caption = secrets.choice(IMPERIUM_JOKES).format(user=_mention(message))
-    if IMPERIUM_ART_PATH.exists():
+    art_path, _ = pick_warhammer_art()
+    if art_path is not None:
         await message.reply_photo(
-            photo=FSInputFile(IMPERIUM_ART_PATH),
+            photo=FSInputFile(art_path),
             caption=caption,
         )
     else:
@@ -517,10 +517,11 @@ async def cmd_omnissiah(message: Message, bot: Bot, db: Database) -> None:
 
     user = _mention(message)
     caption = secrets.choice(OMNISSIAH_LITANIES).format(user=user)
+    art_path, avatar_path = pick_warhammer_art()
 
     if message.chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
         title_changed, photo_changed = await activate_omnissiah_theme(
-            bot, db, message.chat.id
+            bot, db, message.chat.id, avatar_path=avatar_path
         )
         if title_changed or photo_changed:
             caption += (
@@ -533,9 +534,9 @@ async def cmd_omnissiah(message: Message, bot: Bot, db: Database) -> None:
                 "право адміна «Зміна інформації групи»)</i>"
             )
 
-    if OMNISSIAH_ART_PATH.exists():
+    if art_path is not None:
         await message.reply_photo(
-            photo=FSInputFile(OMNISSIAH_ART_PATH),
+            photo=FSInputFile(art_path),
             caption=caption,
         )
     else:

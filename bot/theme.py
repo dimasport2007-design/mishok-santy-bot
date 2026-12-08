@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import secrets
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -14,23 +15,51 @@ from bot.database import Database
 
 logger = logging.getLogger(__name__)
 
-OMNISSIAH_ART_PATH = Path(__file__).resolve().parent / "assets" / "omnissiah.jpg"
-OMNISSIAH_AVATAR_PATH = Path(__file__).resolve().parent / "assets" / "omnissiah_avatar.jpg"
-IMPERIUM_ART_PATH = Path(__file__).resolve().parent / "assets" / "imperium.jpg"
+ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+WARHAMMER_ART_PAIRS: tuple[tuple[Path, Path], ...] = (
+    (ASSETS_DIR / "omnissiah.jpg", ASSETS_DIR / "omnissiah_avatar.jpg"),
+    (ASSETS_DIR / "omnissiah_emblem.jpg", ASSETS_DIR / "omnissiah_emblem.jpg"),
+    (ASSETS_DIR / "imperium.jpg", ASSETS_DIR / "imperium_avatar.jpg"),
+)
 OMNISSIAH_TITLE = "⚙️ Храм Омніссії"
 OMNISSIAH_KEEP_COMMANDS = {"omnissiah", "mechanicus", "reset_theme", "unomnissiah"}
 
 
+def pick_warhammer_art() -> tuple[Path | None, Path | None]:
+    """Randomly pick one of the bundled Warhammer (full_art, square_avatar) pairs."""
+    available = [
+        (art, avatar if avatar.exists() else art)
+        for art, avatar in WARHAMMER_ART_PAIRS
+        if art.exists()
+    ]
+    if not available:
+        return None, None
+    return secrets.choice(available)
+
+
 async def activate_omnissiah_theme(
-    bot: Bot, db: Database, chat_id: int
+    bot: Bot,
+    db: Database,
+    chat_id: int,
+    avatar_path: Path | None = None,
 ) -> tuple[bool, bool]:
     """Apply Omnissiah title & photo to a group chat while backing up originals.
 
     Returns (title_changed, photo_changed).
     """
     existing = await db.get_active_theme(chat_id)
+    if avatar_path is None:
+        _, avatar_path = pick_warhammer_art()
+
     if existing is not None:
-        return True, True
+        photo_changed = False
+        if avatar_path is not None and avatar_path.exists():
+            try:
+                await bot.set_chat_photo(chat_id, FSInputFile(avatar_path))
+                photo_changed = True
+            except TelegramAPIError as exc:
+                logger.debug("Could not update theme photo in chat %s: %s", chat_id, exc)
+        return True, photo_changed
 
     original_title: str | None = None
     original_photo: bytes | None = None
@@ -54,10 +83,9 @@ async def activate_omnissiah_theme(
     except TelegramAPIError as exc:
         logger.debug("Could not change title in chat %s: %s", chat_id, exc)
 
-    avatar_file = OMNISSIAH_AVATAR_PATH if OMNISSIAH_AVATAR_PATH.exists() else OMNISSIAH_ART_PATH
-    if avatar_file.exists():
+    if avatar_path is not None and avatar_path.exists():
         try:
-            await bot.set_chat_photo(chat_id, FSInputFile(avatar_file))
+            await bot.set_chat_photo(chat_id, FSInputFile(avatar_path))
             photo_changed = True
         except TelegramAPIError as exc:
             logger.debug("Could not change photo in chat %s: %s", chat_id, exc)

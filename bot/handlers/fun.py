@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import secrets
 
 from aiogram import Router
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command
 from aiogram.types import Message
 
@@ -145,6 +147,70 @@ ILYA_JOKES = (
     "Просьба заранее спрятать еду и не задавать лишних вопросов.",
 )
 
+ROULETTE_SURVIVE = (
+    "😮‍💨 <b>Клац! Порожньо.</b>\n{user} живе ще один рік — але подарунок усе одно буде скромним.",
+    "🔫 <b>Клац!</b>\nПощастило, {user}. Ельфи розчаровано прибирають чорний пакет назад у комору.",
+    "🎲 <b>Клац!</b>\nТи вижив, {user}. Тепер доведеться далі ходити на роботу/пари — не факт, що це перемога.",
+    "😏 <b>Клац!</b>\nРевольвер пошкодував {user}, але податкова ще подумає.",
+    "🧊 <b>Клац!</b>\nНерви в {user} залізні, хоча пульс щойно підскочив до 180. Живеш!",
+    "🎅 <b>Клац!</b>\nСанта сказав: «Рано ще, {user} навіть не встиг купити подарунок своєму підопічному».",
+)
+
+ROULETTE_BANG = (
+    "💥 <b>БАХ!</b>\n{user} вибуває зі списку чемних! Ельфи вже виносять твій подарунок і ділять його між собою 🪦",
+    "💥 <b>БАХ!</b>\nНе твій день, {user}. Твоє ім'я щойно викреслили з мішка Санти чорним маркером ☠️",
+    "💥 <b>БАХ!</b>\nСанта мовчки зняв шапку. {user}, цього року під ялинкою буде лише табличка «Тут міг бути подарунок» ⚰️",
+    "💥 <b>БАХ!</b>\nВітаю, {user}! Ти виграв безкоштовну путівку в кінець чорного списку до 2035 року 🔥",
+    "💥 <b>БАХ!</b>\nТвій Таємний Санта щойно з полегшенням видихнув: економія 1000 крон, {user} вибув із чату живих 💸💀",
+    "💥 <b>БАХ!</b>\nКритичне влучання по новорічному настрою {user}. Ельфи вже грають похоронний Jingle Bells 🎺🪦",
+)
+
+ROULETTE_MISFIRE = (
+    "🤨 <b>Клац... ОСІЧКА!</b>\n{user}, у барабані була куля, але патрон виявився простроченим із 1998 року — як і твої обіцянки почати нове життя.",
+    "🔧 <b>БАРАБАН ЗАКЛИНИЛО!</b>\n{user}, ти вижив тільки тому, що ельфи збирали цей револьвер із запчастин з AliExpress.",
+)
+
+SCAN_LOW = (
+    "😇 <b>{score}% гріхів.</b>\n{user}, підозріло святий... Або ти справді ангел, або дуже добре чистиш історію браузера.",
+    "✨ <b>{score}% гріхів.</b>\nСанта вражений, {user}. Тобі навіть можуть подарувати щось краще за шкарпетки (але це не точно).",
+    "🕊️ <b>{score}% гріхів.</b>\nМайже ідеально, {user}. Хоча ельфи підозрюють, що ти просто весь рік не виходив із кімнати.",
+)
+
+SCAN_MID = (
+    "😏 <b>{score}% гріхів.</b>\nКласичний баланс, {user}: на пів подарунка і пів мішка вугілля якраз вистачить.",
+    "⚖️ <b>{score}% гріхів.</b>\nНе святий, але й не в розшуку, {user}. Санта поставить галочку олівцем — на всяк випадок.",
+    "🥃 <b>{score}% гріхів.</b>\nНормальний результат для людини, яка пережила цей рік, {user}. Зараховано!",
+)
+
+SCAN_HIGH = (
+    "🔥 <b>{score}% гріхів.</b>\n{user}, твій ангел-охоронець уже давно на лікарняному. Готуй місце під вугілля!",
+    "😈 <b>{score}% гріхів.</b>\nСанта подивився твою папку за рік, {user}, і перехрестився. Подарунок під великим питанням.",
+    "🪨 <b>{score}% гріхів.</b>\n{user}, ти офіційно перевиконав річний план по сумнівних рішеннях. Ельфи вантажать вугілля лопатою.",
+)
+
+SCAN_OVERFLOW = (
+    "🚨 <b>КРИТИЧНИЙ ЗБІЙ СКАНЕРА: {score}%!</b>\n\n"
+    "<b>ЗНАЙДЕНО В БАЗІ ДАНИХ!</b>\n"
+    "{user} фігурує одночасно в архіві Інтерполу, податкової та чорному списку Санти. "
+    "Загін бойових ельфів уже виїхав на адресу 🚓🎅",
+    "⚠️ <b>ПЕРЕПОВНЕННЯ ШКАЛИ: {score}%!</b>\n\n"
+    "<b>ЗНАЙДЕНО В БАЗІ ДАНИХ!</b>\n"
+    "Досьє на {user} важить 48 ГБ і має гриф «НЕ ВІДКРИВАТИ ДО СУДУ». "
+    "Вугілля не вистачить — цього року завозимо КАМАЗом 🚛🪨",
+    "💀 <b>ERROR {score}% — СЕРВЕР САНТИ ПЕРЕГРІВСЯ!</b>\n\n"
+    "<b>ЗНАЙДЕНО В БАЗІ ДАНИХ!</b>\n"
+    "Санта відкрив файл {user}, мовчки закрив ноутбук, випив корвалолу й подав у відставку. "
+    "Святкуй як знаєш 📉🔥",
+    "☢️ <b>АНОМАЛІЯ: {score}% ГРІХІВ!</b>\n\n"
+    "<b>ЗНАЙДЕНО В БАЗІ ДАНИХ!</b>\n"
+    "Система позначила {user} як «особливо небезпечний елемент новорічних свят». "
+    "Статус: у розшуку по всьому Північному полюсу 🛰️❄️",
+    "🗂️ <b>УВАГА! РЕКОРД СИСТЕМИ: {score}%!</b>\n\n"
+    "<b>ЗНАЙДЕНО В БАЗІ ДАНИХ!</b>\n"
+    "{user} занесено до Золотого фонду поганих прикладів. "
+    "Психіатр Санти просить передати, що чекає тебе без черги 🧠📋",
+)
+
 
 def _mention(message: Message) -> str:
     assert message.from_user is not None
@@ -235,3 +301,74 @@ async def cmd_ilya(message: Message) -> None:
     await message.reply(
         secrets.choice(ILYA_JOKES).format(user=_mention(message))
     )
+
+
+async def _safe_edit(msg: Message, text: str) -> bool:
+    try:
+        await msg.edit_text(text)
+        return True
+    except TelegramBadRequest:
+        return False
+
+
+@router.message(Command("roulette", "ruletka", ignore_case=True))
+async def cmd_roulette(message: Message) -> None:
+    if message.from_user is None:
+        return
+
+    user = _mention(message)
+    status = await message.reply(f"🔫 {user} бере револьвер Санти та крутить барабан...")
+    await asyncio.sleep(0.8)
+    if not await _safe_edit(status, f"🔄 Барабан зупиняється... {user} прикладає палець до спуску..."):
+        return
+    await asyncio.sleep(0.9)
+
+    roll = secrets.randbelow(18)
+    if roll == 0:
+        verdict = secrets.choice(ROULETTE_MISFIRE).format(user=user)
+    elif roll <= 3:
+        verdict = secrets.choice(ROULETTE_BANG).format(user=user)
+    else:
+        verdict = secrets.choice(ROULETTE_SURVIVE).format(user=user)
+
+    await _safe_edit(status, verdict)
+
+
+@router.message(Command("scan", "skan", ignore_case=True))
+async def cmd_scan(message: Message) -> None:
+    if message.from_user is None:
+        return
+
+    user = _mention(message)
+    status = await message.reply(
+        f"📡 Сканую карму та гріхи {user} за цей рік...\n<code>[███░░░░░░░] 30%</code>"
+    )
+    await asyncio.sleep(0.8)
+
+    # ~12% chance of critical overflow (1000%..9999% + "found in database")
+    is_overflow = secrets.randbelow(100) < 12
+    if is_overflow:
+        if not await _safe_edit(
+            status,
+            f"📡 Звіряю {user} із секретною базою Санти...\n<code>[██████████] 100%... ПОМИЛКА!</code>",
+        ):
+            return
+        await asyncio.sleep(0.9)
+        score = secrets.choice((1337, 2027, 4040, 6666, 9999))
+        verdict = secrets.choice(SCAN_OVERFLOW).format(user=user, score=score)
+    else:
+        if not await _safe_edit(
+            status,
+            f"📡 Перевіряю архів ельфів на {user}...\n<code>[████████░░] 80%</code>",
+        ):
+            return
+        await asyncio.sleep(0.8)
+        score = secrets.randbelow(101)
+        if score <= 25:
+            verdict = secrets.choice(SCAN_LOW).format(user=user, score=score)
+        elif score <= 65:
+            verdict = secrets.choice(SCAN_MID).format(user=user, score=score)
+        else:
+            verdict = secrets.choice(SCAN_HIGH).format(user=user, score=score)
+
+    await _safe_edit(status, verdict)

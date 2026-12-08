@@ -44,30 +44,141 @@ GIVE_ME_1MIL_JOKES = (
     "Санта тут ні до чого — він тебе вперше бачить 🕶️🚓",
 )
 
+IMPERIUM_JOKES = (
+    "🦅 <b>ІМПЕРІУМ ЛЮДСТВА ОГОЛОШУЄ СВЯТКОВИЙ ДЕКРЕТ!</b>\n\n"
+    "За наказом {user} усіх ксеносів терміново виганяють із країни за межі сектору! "
+    "Хто затисне подарунок — той єретик. <b>ЗА ІМПЕРАТОРА!</b> ⚔️🔥",
+    "🩸 <b>ЗА САНГВІНІЯ! ЗА ІМПЕРАТОРА!</b>\n\n"
+    "{user} скликає Кривавих Ангелів на новорічний хрестовий похід! Усіх ксеносів "
+    "депортовано в Око Жаху, а погані подарунки спалює Ордо Єретикус 🔥👼⚔️",
+    "☠️ <b>ІНКВІЗИЦІЯ ПЕРЕВІРИЛА ЦЕЙ ЧАТ!</b>\n\n"
+    "За доносом {user} виявлено 3 ксеносів, 2 єретиків і 1 людину, яка хотіла "
+    "подарувати гель для душу. Проводимо святковий <b>ЕКСТЕРМІНАТУС</b>! 💥🪐",
+    "⚙️ <b>ХВАЛА ОМНІССІЇ!</b>\n\n"
+    "{user} освятив ялинку машинним маслом і вигнав усіх ксеносів із країни. "
+    "Адептус Механікус дарують тобі цього року святий тостер (не питай навіщо) 🔌🤖",
+    "🛡️ <b>САНТА В ТЕРМІНАТОРСЬКІЙ БРОНІ ВЖЕ В ДОРОЗІ!</b>\n\n"
+    "{user} відкрив варп-портал: ксеноси тікають із країни, у мішку замість "
+    "мандаринів — болтерні патрони. <b>За Імператора, і з наступаючим!</b> 🎄🔫",
+    "🦅 <b>КОМІСАР {user} ЗАЧИТУЄ НАКАЗ:</b>\n\n"
+    "Крок назад від Таємного Санти — розстріл на місці. Усіх ксеносів — за межі "
+    "Імперіуму! <b>За Імператора! За Сангвінія! За олів'є!</b> ⚔️🥗",
+    "💀 <b>БОГ-ІМПЕРАТОР ДИВИТЬСЯ З ЗОЛОТОГО ТРОНУ...</b>\n\n"
+    "І бачить, що {user} досі не купив подарунок. Схоже на єресь... "
+    "Зате всіх ксеносів уже вигнали з країни — порядок відновлено! 👑🔥",
+)
 
-@router.message(Command("sosat"))
+NIKITA_DIAGNOSES = (
+    (
+        "Хронічна амнезія після перегляду цін у магазині",
+        "Лікар Нікіта заспокоює: до 1 січня забудеш навіть власний PIN-код 💳",
+    ),
+    (
+        "Параноя «мій Санта точно подарує мені шкарпетки»",
+        "Симптоми загострюються щоразу, коли бачиш коробку підозріло м'якої форми 🧦",
+    ),
+    (
+        "Біполярний розлад між «нове життя з 1 січня» і «доїм олів'є о 3 ночі»",
+        "Прогноз невтішний: ремісія настане приблизно ніколи 🥗",
+    ),
+    (
+        "Гостра манія величі без фінансового підкріплення",
+        "Почуваєшся мільйонером, але на картці 47 крон і два м'яті чеки 🧾",
+    ),
+    (
+        "Синдром екзистенційної порожнечі під бій курантів",
+        "Усі кричать «З Новим роком!», а ти дивишся в стелю і рахуєш роки до пенсії 🥂🪦",
+    ),
+    (
+        "Обсесивно-компульсивне бажання купити непотріб о 2-й ночі на розпродажі",
+        "Твій психіатр уже сам п'є заспокійливе після історії твоїх замовлень 🛒",
+    ),
+    (
+        "Голоси в голові шепочуть: «Ще встигнеш купити подарунок 31 грудня о 21:55»",
+        "Голоси брешуть, усі магазини вже зачинені 🏃‍♂️💨",
+    ),
+    (
+        "Посттравматичний синдром після відкриття банківського додатку",
+        "Терапія від Нікіти: закрий додаток і вдавай, що гроші — це вигадка 📉",
+    ),
+    (
+        "Синдром самозванця рівня «я випадково потрапив у цей рік і не знаю, що робити»",
+        "Нікіта видав довідку: офіційно звільнений від адекватності до весни 📋✨",
+    ),
+    (
+        "Дисоціативний розлад: тіло на роботі/навчанні, душа вже святкує Новий рік",
+        "Медицина тут безсила, але шампанське може весело погіршити стан 🍾🧠",
+    ),
+)
+
+PREDICT_2027_JOKES = (
+    "🔮 <b>Пророцтво на 2027 для {user}:</b>\n"
+    "Цього року ти нарешті виспишся... скоріше за все, уже на пенсії або під час нудної пари 😴",
+    "🔮 <b>Пророцтво на 2027 для {user}:</b>\n"
+    "У твоє життя увірветься шалене багатство! Правда, воно просто пройде повз до сусіда, "
+    "але ти встигнеш на нього подивитися 💸👀",
+    "🔮 <b>Пророцтво на 2027 для {user}:</b>\n"
+    "Санта бачить у кришталевій кулі кохання, успіх і мільйони... ой, вибач, це чужа куля. "
+    "Твоя щойно тріснула 🔮💥",
+    "🔮 <b>Пророцтво на 2027 для {user}:</b>\n"
+    "Нарешті прийде омріяна стабільність: як не було грошей у січні, "
+    "так стабільно не буде й у грудні 📊🥂",
+    "🔮 <b>Пророцтво на 2027 для {user}:</b>\n"
+    "Здоров'я буде залізним: спина хрустітиме, як арматура, а нерви стануть тоншими за березневий лід 🦴❄️",
+    "🔮 <b>Пророцтво на 2027 для {user}:</b>\n"
+    "Ти станеш мудрішим і навчишся легко відпускати... особливо зарплату в перший же день 🧘‍♂️💨",
+)
+
+
+def _mention(message: Message) -> str:
+    assert message.from_user is not None
+    return format_user_link(
+        message.from_user.id,
+        message.from_user.full_name,
+        message.from_user.username,
+    )
+
+
+@router.message(Command("sosat", ignore_case=True))
 async def cmd_sosat(message: Message) -> None:
     if message.from_user is None:
         return
-
-    user_mention = format_user_link(
-        message.from_user.id,
-        message.from_user.full_name,
-        message.from_user.username,
-    )
-    joke = secrets.choice(SOSAT_JOKES).format(user=user_mention)
-    await message.reply(joke)
+    await message.reply(secrets.choice(SOSAT_JOKES).format(user=_mention(message)))
 
 
-@router.message(Command("give_me_1mil"))
+@router.message(Command("give_me_1mil", ignore_case=True))
 async def cmd_give_me_1mil(message: Message) -> None:
     if message.from_user is None:
         return
-
-    user_mention = format_user_link(
-        message.from_user.id,
-        message.from_user.full_name,
-        message.from_user.username,
+    await message.reply(
+        secrets.choice(GIVE_ME_1MIL_JOKES).format(user=_mention(message))
     )
-    joke = secrets.choice(GIVE_ME_1MIL_JOKES).format(user=user_mention)
-    await message.reply(joke)
+
+
+@router.message(Command("imperium", "exterminatus", ignore_case=True))
+async def cmd_imperium(message: Message) -> None:
+    if message.from_user is None:
+        return
+    await message.reply(secrets.choice(IMPERIUM_JOKES).format(user=_mention(message)))
+
+
+@router.message(Command("nikita", ignore_case=True))
+async def cmd_nikita(message: Message) -> None:
+    if message.from_user is None:
+        return
+    diagnosis, note = secrets.choice(NIKITA_DIAGNOSES)
+    await message.reply(
+        "🧠 <b>Нікіта роздає всім на Новий рік рандомний психічний розлад!</b>\n\n"
+        f"🎁 Святковий діагноз для {_mention(message)}:\n"
+        f"<b>«{diagnosis}»</b>\n\n"
+        f"<i>{note}</i>"
+    )
+
+
+@router.message(Command("2027", "fate", ignore_case=True))
+async def cmd_predict_2027(message: Message) -> None:
+    if message.from_user is None:
+        return
+    await message.reply(
+        secrets.choice(PREDICT_2027_JOKES).format(user=_mention(message))
+    )

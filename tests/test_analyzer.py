@@ -14,6 +14,15 @@ class TestAnalyzer(unittest.TestCase):
         res_ru = analyze_message("Извени, я не успел зделать вообщем")
         self.assertEqual(len(res_ru.typos), 3)
 
+        res_ru_ext = analyze_message("Поздровляю, дешовый милион и сумашедший празник")
+        self.assertEqual(len(res_ru_ext.typos), 5)
+
+        # Valid Ukrainian words must NOT be falsely flagged as Russian typos
+        res_ua_valid = analyze_message(
+            "Ти можеш і будеш говорити чесно, пишеш програму, сонце і серце, молодець, екзамен здати"
+        )
+        self.assertEqual(res_ua_valid.typos, [])
+
         res_en = analyze_message("I will definately recieve it tommorow")
         self.assertEqual(len(res_en.typos), 3)
 

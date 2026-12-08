@@ -1,0 +1,11 @@
+services:
+  santa-bot:
+    build: .
+    container_name: mishok-santy-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DB_PATH: /app/data/santa.db
+    volumes:
+      - ./data:/app/data

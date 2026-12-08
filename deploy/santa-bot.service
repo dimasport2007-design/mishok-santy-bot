@@ -1,0 +1,16 @@
+[Unit]
+Description=Secret Santa Telegram Bot (@mishok_santy_bot)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/santa-bot
+ExecStart=/opt/santa-bot/.venv/bin/python /opt/santa-bot/run.py
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

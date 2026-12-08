@@ -1,0 +1,440 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+import aiosqlite
+
+GameStatus = Literal["open", "drawn", "cancelled"]
+MessageDirection = Literal["santa_to_target", "target_to_santa"]
+
+
+@dataclass(frozen=True)
+class Game:
+    id: int
+    chat_id: int
+    chat_title: str
+    title: str
+    creator_id: int
+    status: GameStatus
+    control_message_id: int | None
+    created_at: str
+    drawn_at: str | None
+
+
+@dataclass(frozen=True)
+class Participant:
+    game_id: int
+    user_id: int
+    full_name: str
+    username: str | None
+    joined_at: str
+
+
+@dataclass(frozen=True)
+class AssignmentView:
+    game: Game
+    giver: Participant
+    receiver: Participant
+
+
+@dataclass(frozen=True)
+class UserGameSummary:
+    game: Game
+    receiver: Participant | None
+
+
+SCHEMA_SQL = """
+PRAGMA foreign_keys = ON;
+PRAGMA journal_mode = WAL;
+
+CREATE TABLE IF NOT EXISTS games (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL,
+    chat_title TEXT NOT NULL,
+    title TEXT NOT NULL,
+    creator_id INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'drawn', 'cancelled')),
+    control_message_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    drawn_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_games_chat_status ON games(chat_id, status);
+
+CREATE TABLE IF NOT EXISTS participants (
+    game_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    full_name TEXT NOT NULL,
+    username TEXT,
+    joined_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (game_id, user_id),
+    FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS assignments (
+    game_id INTEGER NOT NULL,
+    giver_id INTEGER NOT NULL,
+    receiver_id INTEGER NOT NULL,
+    PRIMARY KEY (game_id, giver_id),
+    UNIQUE (game_id, receiver_id),
+    CHECK (giver_id != receiver_id),
+    FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE CASCADE,
+    FOREIGN KEY (game_id, giver_id) REFERENCES participants(game_id, user_id) ON DELETE CASCADE,
+    FOREIGN KEY (game_id, receiver_id) REFERENCES participants(game_id, user_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS anon_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    game_id INTEGER NOT NULL,
+    sender_id INTEGER NOT NULL,
+    recipient_id INTEGER NOT NULL,
+    direction TEXT NOT NULL CHECK (direction IN ('santa_to_target', 'target_to_santa')),
+    content_type TEXT NOT NULL DEFAULT 'text',
+    body TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE CASCADE
+);
+"""
+
+
+class Database:
+    def __init__(self, db_path: Path | str) -> None:
+        self.db_path = Path(db_path)
+        self._conn: aiosqlite.Connection | None = None
+
+    async def connect(self) -> None:
+        if str(self.db_path) != ":memory:":
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = await aiosqlite.connect(str(self.db_path))
+        self._conn.row_factory = aiosqlite.Row
+        await self._conn.executescript(SCHEMA_SQL)
+        await self._conn.commit()
+
+    async def close(self) -> None:
+        if self._conn is not None:
+            await self._conn.close()
+            self._conn = None
+
+    @property
+    def conn(self) -> aiosqlite.Connection:
+        if self._conn is None:
+            raise RuntimeError("Database is not connected.")
+        return self._conn
+
+    @staticmethod
+    def _row_to_game(row: aiosqlite.Row) -> Game:
+        return Game(
+            id=row["id"],
+            chat_id=row["chat_id"],
+            chat_title=row["chat_title"],
+            title=row["title"],
+            creator_id=row["creator_id"],
+            status=row["status"],
+            control_message_id=row["control_message_id"],
+            created_at=row["created_at"],
+            drawn_at=row["drawn_at"],
+        )
+
+    @staticmethod
+    def _row_to_participant(row: aiosqlite.Row) -> Participant:
+        return Participant(
+            game_id=row["game_id"],
+            user_id=row["user_id"],
+            full_name=row["full_name"],
+            username=row["username"],
+            joined_at=row["joined_at"],
+        )
+
+    async def get_active_game_by_chat(self, chat_id: int) -> Game | None:
+        cursor = await self.conn.execute(
+            """
+            SELECT * FROM games
+            WHERE chat_id = ? AND status IN ('open', 'drawn')
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (chat_id,),
+        )
+        row = await cursor.fetchone()
+        return self._row_to_game(row) if row else None
+
+    async def get_game(self, game_id: int) -> Game | None:
+        cursor = await self.conn.execute("SELECT * FROM games WHERE id = ?", (game_id,))
+        row = await cursor.fetchone()
+        return self._row_to_game(row) if row else None
+
+    async def create_game(
+        self,
+        chat_id: int,
+        chat_title: str,
+        title: str,
+        creator_id: int,
+    ) -> Game:
+        cursor = await self.conn.execute(
+            """
+            INSERT INTO games (chat_id, chat_title, title, creator_id, status)
+            VALUES (?, ?, ?, ?, 'open')
+            """,
+            (chat_id, chat_title, title, creator_id),
+        )
+        await self.conn.commit()
+        game_id = cursor.lastrowid
+        assert game_id is not None
+        game = await self.get_game(game_id)
+        assert game is not None
+        return game
+
+    async def set_control_message_id(self, game_id: int, message_id: int) -> None:
+        await self.conn.execute(
+            "UPDATE games SET control_message_id = ? WHERE id = ?",
+            (message_id, game_id),
+        )
+        await self.conn.commit()
+
+    async def migrate_chat_id(self, old_chat_id: int, new_chat_id: int) -> None:
+        await self.conn.execute(
+            "UPDATE games SET chat_id = ? WHERE chat_id = ?",
+            (new_chat_id, old_chat_id),
+        )
+        await self.conn.commit()
+
+    async def add_participant(
+        self,
+        game_id: int,
+        user_id: int,
+        full_name: str,
+        username: str | None,
+    ) -> bool:
+        """Add participant if not already in game. Returns True if newly added."""
+        cursor = await self.conn.execute(
+            "SELECT 1 FROM participants WHERE game_id = ? AND user_id = ?",
+            (game_id, user_id),
+        )
+        exists = await cursor.fetchone() is not None
+        if exists:
+            await self.conn.execute(
+                """
+                UPDATE participants
+                SET full_name = ?, username = ?
+                WHERE game_id = ? AND user_id = ?
+                """,
+                (full_name, username, game_id, user_id),
+            )
+            await self.conn.commit()
+            return False
+
+        await self.conn.execute(
+            """
+            INSERT INTO participants (game_id, user_id, full_name, username)
+            VALUES (?, ?, ?, ?)
+            """,
+            (game_id, user_id, full_name, username),
+        )
+        await self.conn.commit()
+        return True
+
+    async def remove_participant(self, game_id: int, user_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM participants WHERE game_id = ? AND user_id = ?",
+            (game_id, user_id),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    async def list_participants(self, game_id: int) -> list[Participant]:
+        cursor = await self.conn.execute(
+            """
+            SELECT * FROM participants
+            WHERE game_id = ?
+            ORDER BY joined_at ASC, user_id ASC
+            """,
+            (game_id,),
+        )
+        rows = await cursor.fetchall()
+        return [self._row_to_participant(r) for r in rows]
+
+    async def save_draw(self, game_id: int, assignments: dict[int, int]) -> bool:
+        """Atomically transition an open game to drawn and persist assignments.
+
+        Returns False if the game is no longer open (e.g., concurrent click).
+        """
+        if self.conn.in_transaction:
+            await self.conn.commit()
+        await self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            cursor = await self.conn.execute(
+                """
+                UPDATE games
+                SET status = 'drawn', drawn_at = datetime('now')
+                WHERE id = ? AND status = 'open'
+                """,
+                (game_id,),
+            )
+            if cursor.rowcount == 0:
+                await self.conn.rollback()
+                return False
+
+            await self.conn.executemany(
+                """
+                INSERT INTO assignments (game_id, giver_id, receiver_id)
+                VALUES (?, ?, ?)
+                """,
+                [(game_id, giver_id, receiver_id) for giver_id, receiver_id in assignments.items()],
+            )
+            await self.conn.commit()
+            return True
+        except Exception:
+            await self.conn.rollback()
+            raise
+
+    async def cancel_game(self, game_id: int) -> bool:
+        cursor = await self.conn.execute(
+            """
+            UPDATE games
+            SET status = 'cancelled'
+            WHERE id = ? AND status IN ('open', 'drawn')
+            """,
+            (game_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    async def get_assignment_for_santa(
+        self, game_id: int, santa_id: int
+    ) -> AssignmentView | None:
+        game = await self.get_game(game_id)
+        if not game or game.status != "drawn":
+            return None
+
+        cursor = await self.conn.execute(
+            """
+            SELECT
+                g.game_id AS g_game_id, g.user_id AS g_user_id,
+                g.full_name AS g_full_name, g.username AS g_username, g.joined_at AS g_joined_at,
+                r.game_id AS r_game_id, r.user_id AS r_user_id,
+                r.full_name AS r_full_name, r.username AS r_username, r.joined_at AS r_joined_at
+            FROM assignments a
+            JOIN participants g ON g.game_id = a.game_id AND g.user_id = a.giver_id
+            JOIN participants r ON r.game_id = a.game_id AND r.user_id = a.receiver_id
+            WHERE a.game_id = ? AND a.giver_id = ?
+            """,
+            (game_id, santa_id),
+        )
+        row = await cursor.fetchone()
+        if not row:
+            return None
+
+        return AssignmentView(
+            game=game,
+            giver=Participant(
+                game_id=row["g_game_id"],
+                user_id=row["g_user_id"],
+                full_name=row["g_full_name"],
+                username=row["g_username"],
+                joined_at=row["g_joined_at"],
+            ),
+            receiver=Participant(
+                game_id=row["r_game_id"],
+                user_id=row["r_user_id"],
+                full_name=row["r_full_name"],
+                username=row["r_username"],
+                joined_at=row["r_joined_at"],
+            ),
+        )
+
+    async def get_santa_for_receiver(
+        self, game_id: int, receiver_id: int
+    ) -> AssignmentView | None:
+        game = await self.get_game(game_id)
+        if not game or game.status != "drawn":
+            return None
+
+        cursor = await self.conn.execute(
+            """
+            SELECT
+                g.game_id AS g_game_id, g.user_id AS g_user_id,
+                g.full_name AS g_full_name, g.username AS g_username, g.joined_at AS g_joined_at,
+                r.game_id AS r_game_id, r.user_id AS r_user_id,
+                r.full_name AS r_full_name, r.username AS r_username, r.joined_at AS r_joined_at
+            FROM assignments a
+            JOIN participants g ON g.game_id = a.game_id AND g.user_id = a.giver_id
+            JOIN participants r ON r.game_id = a.game_id AND r.user_id = a.receiver_id
+            WHERE a.game_id = ? AND a.receiver_id = ?
+            """,
+            (game_id, receiver_id),
+        )
+        row = await cursor.fetchone()
+        if not row:
+            return None
+
+        return AssignmentView(
+            game=game,
+            giver=Participant(
+                game_id=row["g_game_id"],
+                user_id=row["g_user_id"],
+                full_name=row["g_full_name"],
+                username=row["g_username"],
+                joined_at=row["g_joined_at"],
+            ),
+            receiver=Participant(
+                game_id=row["r_game_id"],
+                user_id=row["r_user_id"],
+                full_name=row["r_full_name"],
+                username=row["r_username"],
+                joined_at=row["r_joined_at"],
+            ),
+        )
+
+    async def get_user_active_games(self, user_id: int) -> list[UserGameSummary]:
+        cursor = await self.conn.execute(
+            """
+            SELECT
+                gm.*,
+                r.game_id AS r_game_id, r.user_id AS r_user_id,
+                r.full_name AS r_full_name, r.username AS r_username, r.joined_at AS r_joined_at
+            FROM participants p
+            JOIN games gm ON gm.id = p.game_id
+            LEFT JOIN assignments a ON a.game_id = p.game_id AND a.giver_id = p.user_id
+            LEFT JOIN participants r ON r.game_id = a.game_id AND r.user_id = a.receiver_id
+            WHERE p.user_id = ? AND gm.status IN ('open', 'drawn')
+            ORDER BY gm.id DESC
+            """,
+            (user_id,),
+        )
+        rows = await cursor.fetchall()
+        summaries: list[UserGameSummary] = []
+        for row in rows:
+            game = self._row_to_game(row)
+            receiver: Participant | None = None
+            if row["r_user_id"] is not None:
+                receiver = Participant(
+                    game_id=row["r_game_id"],
+                    user_id=row["r_user_id"],
+                    full_name=row["r_full_name"],
+                    username=row["r_username"],
+                    joined_at=row["r_joined_at"],
+                )
+            summaries.append(UserGameSummary(game=game, receiver=receiver))
+        return summaries
+
+    async def log_anon_message(
+        self,
+        game_id: int,
+        sender_id: int,
+        recipient_id: int,
+        direction: MessageDirection,
+        content_type: str,
+        body: str | None,
+    ) -> int:
+        cursor = await self.conn.execute(
+            """
+            INSERT INTO anon_messages (game_id, sender_id, recipient_id, direction, content_type, body)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (game_id, sender_id, recipient_id, direction, content_type, body),
+        )
+        await self.conn.commit()
+        assert cursor.lastrowid is not None
+        return cursor.lastrowid

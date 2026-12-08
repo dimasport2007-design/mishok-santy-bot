@@ -1,0 +1,70 @@
+import unittest
+
+from bot.database import Database
+from bot.matching import create_assignments
+
+
+class TestDatabase(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.db = Database(":memory:")
+        await self.db.connect()
+
+    async def asyncTearDown(self) -> None:
+        await self.db.close()
+
+    async def test_full_game_lifecycle_and_anon_chat(self) -> None:
+        game = await self.db.create_game(
+            chat_id=-100123456,
+            chat_title="Друзі",
+            title="Новий рік",
+            creator_id=1,
+        )
+        self.assertEqual(game.status, "open")
+
+        self.assertTrue(await self.db.add_participant(game.id, 1, "Аня", "anya"))
+        self.assertFalse(await self.db.add_participant(game.id, 1, "Аня Оновлена", "anya"))
+        self.assertTrue(await self.db.add_participant(game.id, 2, "Богдан", None))
+        self.assertTrue(await self.db.add_participant(game.id, 3, "Віка", "vika"))
+        self.assertTrue(await self.db.add_participant(game.id, 4, "Діма", "dima"))
+        self.assertTrue(await self.db.remove_participant(game.id, 4))
+
+        participants = await self.db.list_participants(game.id)
+        self.assertEqual([p.user_id for p in participants], [1, 2, 3])
+        self.assertEqual(participants[0].full_name, "Аня Оновлена")
+
+        assignments = create_assignments([p.user_id for p in participants])
+        self.assertTrue(await self.db.save_draw(game.id, assignments))
+        # Second draw attempt must be rejected atomically
+        self.assertFalse(await self.db.save_draw(game.id, assignments))
+
+        # Check forward and reverse lookup for anonymous chat
+        santa_view = await self.db.get_assignment_for_santa(game.id, 1)
+        self.assertIsNotNone(santa_view)
+        assert santa_view is not None
+        self.assertEqual(santa_view.receiver.user_id, assignments[1])
+
+        receiver_view = await self.db.get_santa_for_receiver(game.id, assignments[1])
+        self.assertIsNotNone(receiver_view)
+        assert receiver_view is not None
+        self.assertEqual(receiver_view.giver.user_id, 1)
+
+        msg_id = await self.db.log_anon_message(
+            game_id=game.id,
+            sender_id=1,
+            recipient_id=assignments[1],
+            direction="santa_to_target",
+            content_type="text",
+            body="Що ти любиш із солодощів?",
+        )
+        self.assertGreater(msg_id, 0)
+
+        user_games = await self.db.get_user_active_games(1)
+        self.assertEqual(len(user_games), 1)
+        self.assertEqual(user_games[0].receiver.user_id, assignments[1])
+
+        self.assertTrue(await self.db.cancel_game(game.id))
+        self.assertIsNone(await self.db.get_active_game_by_chat(-100123456))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -130,6 +130,21 @@ PREDICT_2027_JOKES = (
     "Ти станеш мудрішим і навчишся легко відпускати... особливо зарплату в перший же день 🧘‍♂️💨",
 )
 
+ILYA_JOKES = (
+    "Вызов Ильи на дом. Тариф: 10 крон в день. В услуги входит: приехать, съесть ваш оливье, "
+    "осуждающе помолчать в углу и уйти, не помыв посуду. Возврату не подлежит.",
+    "Экспресс-доставка Ильи, 10 крон/день. Посидит с вами, выслушает проблемы, "
+    'скажет "ну бывает" и попросит денег на проезд.',
+    "Акция от Санты: аренда Ильи на Новый год за 10 крон. "
+    "Гарантия не распространяется на психическое здоровье заказчика.",
+    "Срочный выезд Ильи к вам домой. Цена: 10 крон в сутки. "
+    "Принесет с собой скептический взгляд, займет лучшую зарядку и уйдет с последним мандарином.",
+    'Услуга "Илья на день", 10 крон (дороже никто не берет). '
+    "Профессионально лежит на диване, критикует новогодние фильмы и делает вид, что очень занят.",
+    "Заказ от {user} оформлен. Илья выезжает на дом, тариф 10 крон в день. "
+    "Просьба заранее спрятать еду и не задавать лишних вопросов.",
+)
+
 
 def _mention(message: Message) -> str:
     assert message.from_user is not None
@@ -182,7 +197,7 @@ async def cmd_predict_2027(message: Message, db: Database) -> None:
         return
 
     won, winner = await db.claim_prize(
-        prize_key="first_2027",
+        prize_key=f"first_2027:{message.chat.id}",
         user_id=message.from_user.id,
         full_name=message.from_user.full_name,
         username=message.from_user.username,
@@ -191,20 +206,16 @@ async def cmd_predict_2027(message: Message, db: Database) -> None:
     if won:
         await message.reply(
             f"🎉🏆 <b>Вітаю, {_mention(message)}! Ти виграв 200 крон!</b> 💰\n\n"
-            "Ти був найпершим на сервері, хто написав <code>/2027</code>! "
+            "Ти був найпершим у цьому чаті, хто написав <code>/2027</code>! "
             "Роби скріншот і забирай приз в організатора 🎅🔥"
         )
         return
 
     prophecy = secrets.choice(PREDICT_2027_JOKES).format(user=_mention(message))
-    if winner.chat_id == message.chat.id:
-        winner_link = format_user_link(
-            winner.user_id, winner.full_name, winner.username
-        )
-        footnote = f"\n\n<i>(А секретні 200 крон за перший /2027 уже забрав {winner_link} 😏)</i>"
-    else:
-        footnote = "\n\n<i>(А секретні 200 крон за перший /2027 уже встигли забрати раніше 😏)</i>"
-
+    winner_link = format_user_link(
+        winner.user_id, winner.full_name, winner.username
+    )
+    footnote = f"\n\n<i>(А секретні 200 крон за перший /2027 у цьому чаті вже забрав {winner_link} 😏)</i>"
     await message.reply(prophecy + footnote)
 
 
@@ -214,4 +225,13 @@ async def cmd_fate(message: Message) -> None:
         return
     await message.reply(
         secrets.choice(PREDICT_2027_JOKES).format(user=_mention(message))
+    )
+
+
+@router.message(Command("ilya", "prostitutka", ignore_case=True))
+async def cmd_ilya(message: Message) -> None:
+    if message.from_user is None:
+        return
+    await message.reply(
+        secrets.choice(ILYA_JOKES).format(user=_mention(message))
     )

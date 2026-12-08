@@ -66,14 +66,19 @@ class TestDatabase(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.db.get_active_game_by_chat(-100123456))
 
     async def test_one_time_prize_claim(self) -> None:
-        won1, winner1 = await self.db.claim_prize("first_2027", 10, "Аня", "anya", -100)
+        won1, winner1 = await self.db.claim_prize("first_2027:-100", 10, "Аня", "anya", -100)
         self.assertTrue(won1)
         self.assertEqual(winner1.user_id, 10)
 
-        won2, winner2 = await self.db.claim_prize("first_2027", 20, "Богдан", None, -100)
+        won2, winner2 = await self.db.claim_prize("first_2027:-100", 20, "Богдан", None, -100)
         self.assertFalse(won2)
         self.assertEqual(winner2.user_id, 10)
         self.assertEqual(winner2.full_name, "Аня")
+
+        # Separate chat has its own independent first winner
+        won3, winner3 = await self.db.claim_prize("first_2027:-200", 20, "Богдан", None, -200)
+        self.assertTrue(won3)
+        self.assertEqual(winner3.user_id, 20)
 
 
 if __name__ == "__main__":

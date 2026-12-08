@@ -39,6 +39,15 @@ class TestAnalyzer(unittest.TestCase):
         self.assertGreaterEqual(len(res.swears), 2)
         self.assertTrue(res.is_caps)
 
+        res_more = analyze_message("проебал пздц ніхуя роз'єбав срака wtf stfu asshole")
+        self.assertGreaterEqual(len(res_more.swears), 8)
+
+        # Innocent words must NOT trigger swear detector
+        res_clean = analyze_message(
+            "Тебе себе себя веб вебинар просрочка схуднути похудеть хлеб мебель учебник cocktail class assistant употреблять оскорблять"
+        )
+        self.assertEqual(res_clean.swears, [])
+
     def test_favorite_words_exclude_stop_words(self) -> None:
         res = analyze_message("Це просто дуже смачна піца і піца для мене")
         self.assertIn("піца", res.favorite_candidates)

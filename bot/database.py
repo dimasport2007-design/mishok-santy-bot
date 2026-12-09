@@ -513,6 +513,23 @@ class Database:
         assert cursor.lastrowid is not None
         return cursor.lastrowid
 
+    async def get_prize_winner(self, prize_key: str) -> PrizeWinner | None:
+        cursor = await self.conn.execute(
+            "SELECT * FROM claimed_prizes WHERE prize_key = ?",
+            (prize_key,),
+        )
+        row = await cursor.fetchone()
+        if not row:
+            return None
+        return PrizeWinner(
+            prize_key=row["prize_key"],
+            user_id=row["user_id"],
+            full_name=row["full_name"],
+            username=row["username"],
+            chat_id=row["chat_id"],
+            claimed_at=row["claimed_at"],
+        )
+
     async def claim_prize(
         self,
         prize_key: str,

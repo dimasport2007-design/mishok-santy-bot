@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import secrets
 from html import escape
 
-from aiogram import Bot, Router
+from aiogram import Bot, F, Router
 from aiogram.enums import ChatMemberStatus, ChatType, MessageEntityType
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandObject
@@ -233,6 +234,21 @@ SCAM_ROASTS = (
     "{user} скинув передоплату за «Новий iPhone за 999 крон» і досі виглядає кур'єра-ельфа у вікно 📦💨",
 )
 
+CRYPTIC_2027_HINTS = (
+    "Кто-то до сих пор живёт вчерашним днём, а секрет прячется завтра.",
+    "Говорят, слова здесь бессильны — ключ не найдёшь ни в одном словаре.",
+    "Забудь про алфавит, смотри вперёд.",
+    "На дне мешка лежат 200 крон, но замок открывается не словом, а временем.",
+    "Существует тайная команда, которой нет среди букв, хотя она совсем рядом.",
+)
+
+OTKAZANO_PREFIXES = (
+    "🚫 <b>ОТКАЗАНО!</b>",
+    "🚫 <b>ОТКАЗАНО!</b> Но если прислушаться...",
+    "🚫 <b>ОТКАЗАНО!</b> Впрочем, кое-что проскользнуло...",
+    "🚫 <b>ОТКАЗАНО!</b> Но на столе осталась записка...",
+)
+
 SCAN_LOW = (
     "😇 <b>{score}% гріхів.</b>\n{user}, підозріло святий... Або ти справді ангел, або дуже добре чистиш історію браузера.",
     "✨ <b>{score}% гріхів.</b>\nСанта вражений, {user}. Тобі навіть можуть подарувати щось краще за шкарпетки (але це не точно).",
@@ -326,27 +342,42 @@ async def _resolve_target_info(
     return message.from_user.id, message.from_user.full_name, message.from_user.username
 
 
+async def _maybe_cryptic_hint(
+    db: Database, chat_id: int, chance_percent: int = 30, with_emoji: bool = True
+) -> str:
+    """Return a subtle veiled hint toward /2027 while the prize in this chat is unclaimed."""
+    if secrets.randbelow(100) >= chance_percent:
+        return ""
+    if await db.get_prize_winner(f"first_2027:{chat_id}") is not None:
+        return ""
+    prefix = "🕯️ " if with_emoji else ""
+    return f"\n\n<i>{prefix}{secrets.choice(CRYPTIC_2027_HINTS)}</i>"
+
+
 @router.message(Command("sosat", ignore_case=True))
-async def cmd_sosat(message: Message) -> None:
+async def cmd_sosat(message: Message, db: Database) -> None:
     if message.from_user is None:
         return
-    await message.reply(secrets.choice(SOSAT_JOKES).format(user=_mention(message)))
+    hint = await _maybe_cryptic_hint(db, message.chat.id)
+    await message.reply(secrets.choice(SOSAT_JOKES).format(user=_mention(message)) + hint)
 
 
 @router.message(Command("give_me_1mil", ignore_case=True))
-async def cmd_give_me_1mil(message: Message) -> None:
+async def cmd_give_me_1mil(message: Message, db: Database) -> None:
     if message.from_user is None:
         return
+    hint = await _maybe_cryptic_hint(db, message.chat.id)
     await message.reply(
-        secrets.choice(GIVE_ME_1MIL_JOKES).format(user=_mention(message))
+        secrets.choice(GIVE_ME_1MIL_JOKES).format(user=_mention(message)) + hint
     )
 
 
 @router.message(Command("imperium", "exterminatus", ignore_case=True))
-async def cmd_imperium(message: Message) -> None:
+async def cmd_imperium(message: Message, db: Database) -> None:
     if message.from_user is None:
         return
-    caption = secrets.choice(IMPERIUM_JOKES).format(user=_mention(message))
+    hint = await _maybe_cryptic_hint(db, message.chat.id)
+    caption = secrets.choice(IMPERIUM_JOKES).format(user=_mention(message)) + hint
     art_path, _ = pick_warhammer_art()
     if art_path is not None:
         await message.reply_photo(
@@ -358,15 +389,16 @@ async def cmd_imperium(message: Message) -> None:
 
 
 @router.message(Command("nikita", ignore_case=True))
-async def cmd_nikita(message: Message) -> None:
+async def cmd_nikita(message: Message, db: Database) -> None:
     if message.from_user is None:
         return
     diagnosis, note = secrets.choice(NIKITA_DIAGNOSES)
+    hint = await _maybe_cryptic_hint(db, message.chat.id)
     await message.reply(
         "🧠 <b>Нікіта роздає всім на Новий рік рандомний психічний розлад!</b>\n\n"
         f"🎁 Святковий діагноз для {_mention(message)}:\n"
         f"<b>«{diagnosis}»</b>\n\n"
-        f"<i>{note}</i>"
+        f"<i>{note}</i>" + hint
     )
 
 
@@ -399,20 +431,22 @@ async def cmd_predict_2027(message: Message, db: Database) -> None:
 
 
 @router.message(Command("fate", ignore_case=True))
-async def cmd_fate(message: Message) -> None:
+async def cmd_fate(message: Message, db: Database) -> None:
     if message.from_user is None:
         return
+    hint = await _maybe_cryptic_hint(db, message.chat.id)
     await message.reply(
-        secrets.choice(PREDICT_2027_JOKES).format(user=_mention(message))
+        secrets.choice(PREDICT_2027_JOKES).format(user=_mention(message)) + hint
     )
 
 
 @router.message(Command("ilya", "prostitutka", ignore_case=True))
-async def cmd_ilya(message: Message) -> None:
+async def cmd_ilya(message: Message, db: Database) -> None:
     if message.from_user is None:
         return
+    hint = await _maybe_cryptic_hint(db, message.chat.id, with_emoji=False)
     await message.reply(
-        secrets.choice(ILYA_JOKES).format(user=_mention(message))
+        secrets.choice(ILYA_JOKES).format(user=_mention(message)) + hint
     )
 
 
@@ -425,7 +459,7 @@ async def _safe_edit(msg: Message, text: str) -> bool:
 
 
 @router.message(Command("roulette", "ruletka", ignore_case=True))
-async def cmd_roulette(message: Message) -> None:
+async def cmd_roulette(message: Message, db: Database) -> None:
     if message.from_user is None:
         return
 
@@ -442,7 +476,8 @@ async def cmd_roulette(message: Message) -> None:
         if shot == bullet_chamber:
             log_lines.append(f"{shot}️⃣ 💥 <b>БАХ!</b>")
             verdict = secrets.choice(ROULETTE_DEATH_BY_SHOT[shot]).format(user=user)
-            final_text = f"{header}\n\n" + "\n".join(log_lines) + f"\n\n{verdict}"
+            hint = await _maybe_cryptic_hint(db, message.chat.id)
+            final_text = f"{header}\n\n" + "\n".join(log_lines) + f"\n\n{verdict}" + hint
             await _safe_edit(status, final_text)
             return
 
@@ -454,7 +489,10 @@ async def cmd_roulette(message: Message) -> None:
 
     # Survived all 5 chambers (bullet was in chamber 6!)
     victory = secrets.choice(ROULETTE_SURVIVED_ALL_5).format(user=user)
-    await _safe_edit(status, f"{header}\n\n" + "\n".join(log_lines) + f"\n\n{victory}")
+    hint = await _maybe_cryptic_hint(db, message.chat.id)
+    await _safe_edit(
+        status, f"{header}\n\n" + "\n".join(log_lines) + f"\n\n{victory}" + hint
+    )
 
 
 @router.message(Command("scan", "skan", ignore_case=True))
@@ -542,6 +580,7 @@ async def cmd_scan(message: Message, command: CommandObject, db: Database) -> No
             "Пишіть у чат — і наступний /scan покаже реальні мати, помилки й улюблені слова!</i>"
         )
 
+    verdict += await _maybe_cryptic_hint(db, message.chat.id)
     await _safe_edit(status, verdict)
 
 
@@ -571,8 +610,9 @@ async def cmd_words(message: Message, command: CommandObject, db: Database) -> N
         f"{idx}. «<b>{escape(word)}</b>» — {cnt} раз(ів)"
         for idx, (word, cnt) in enumerate(top_words, start=1)
     ]
+    hint = await _maybe_cryptic_hint(db, message.chat.id)
     await message.reply(
-        f"💬 <b>Топ улюблених слів {user} у цьому чаті:</b>\n\n" + "\n".join(lines)
+        f"💬 <b>Топ улюблених слів {user} у цьому чаті:</b>\n\n" + "\n".join(lines) + hint
     )
 
 
@@ -632,6 +672,7 @@ async def cmd_omnissiah(message: Message, bot: Bot, db: Database) -> None:
                 "право адміна «Зміна інформації групи»)</i>"
             )
 
+    caption += await _maybe_cryptic_hint(db, message.chat.id)
     if art_path is not None:
         await message.reply_photo(
             photo=FSInputFile(art_path),
@@ -697,6 +738,7 @@ async def cmd_scam(
                 "дай мені право адміна «Додавання адмінів / Add New Admins»)</i>"
             )
 
+    caption += await _maybe_cryptic_hint(db, message.chat.id)
     if MAMONT_ART_PATH.exists():
         await message.reply_photo(photo=FSInputFile(MAMONT_ART_PATH), caption=caption)
     else:
@@ -725,3 +767,29 @@ async def cmd_unscam(
         await message.reply(
             f"Не вдалося зняти плашку з {user_link} (можливо, вона не була видана мною або немає прав)."
         )
+
+
+async def _reply_otkazano(message: Message, db: Database) -> None:
+    winner = await db.get_prize_winner(f"first_2027:{message.chat.id}")
+    if winner is not None:
+        winner_link = format_user_link(
+            winner.user_id, winner.full_name, winner.username
+        )
+        await message.reply(
+            f"🚫 <b>ОТКАЗАНО!</b>\n"
+            f"Поздно искать подсказки — тайный приз в этом чате уже забрал {winner_link} 😏"
+        )
+        return
+
+    prefix = secrets.choice(OTKAZANO_PREFIXES)
+    await message.reply(f"{prefix}\n\n<i>🕯️ {secrets.choice(CRYPTIC_2027_HINTS)}</i>")
+
+
+@router.message(Command("otkazano", ignore_case=True))
+async def cmd_otkazano_latin(message: Message, db: Database) -> None:
+    await _reply_otkazano(message, db)
+
+
+@router.message(F.text.regexp(re.compile(r"^/отказано(?:@\w+)?(?:\s|$)", re.IGNORECASE)))
+async def cmd_otkazano_cyrillic(message: Message, db: Database) -> None:
+    await _reply_otkazano(message, db)

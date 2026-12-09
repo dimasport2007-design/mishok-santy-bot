@@ -47,8 +47,13 @@ class TestAnalyzer(unittest.TestCase):
         self.assertEqual(len(plain_swear.swears), 1)
         self.assertEqual(plain_swear.bypassed_swears, [])
 
-        # Bypass tricks: dots, slashes, hashtags, Latin translit, homoglyphs
+        # Bypass tricks: dots, slashes, hashtags, leading/inner symbols, Latin translit, homoglyphs
         for bypass_text in (
+            "!Блядина",
+            "?сука",
+            "$пиздец",
+            "х+у+й",
+            "б!л!я",
             "/nihuya",
             "Pizda",
             "/aipidor",

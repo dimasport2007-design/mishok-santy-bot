@@ -529,7 +529,12 @@ TRANSLIT_SWEAR_RE = re.compile(
     re.IGNORECASE,
 )
 
-OBFUSCATION_CHAR_RE = re.compile(r"[\.\-/\\_#*@~]")
+OBFUSCATION_CHAR_RE = re.compile(r"[\.\-/\\_#*@~$%^&+=|<>`]")
+LEADING_OR_INNER_SYMBOL_RE = re.compile(
+    r"^[^A-Za-zА-Яа-яЁёІіЇїЄєҐґ]+|"
+    r"(?<=[A-Za-zА-Яа-яЁёІіЇїЄєҐґ])[^A-Za-zА-Яа-яЁёІіЇїЄєҐґ]+(?=[A-Za-zА-Яа-яЁёІіЇїЄєҐґ])"
+)
+STRIP_SYMBOLS_RE = re.compile(r"[^A-Za-zА-Яа-яЁёІіЇїЄєҐґ0-9]+")
 
 STOP_WORDS: set[str] = {
     # Ukrainian
@@ -594,11 +599,14 @@ def _extract_swears(text: str) -> tuple[list[str], list[str]]:
     seen_positions: set[str] = set()
 
     for raw_token in text.split():
-        has_obfuscator = bool(OBFUSCATION_CHAR_RE.search(raw_token))
+        has_obfuscator = bool(
+            OBFUSCATION_CHAR_RE.search(raw_token)
+            or LEADING_OR_INNER_SYMBOL_RE.search(raw_token)
+        )
         token_variants: list[tuple[str, bool]] = [(raw_token, has_obfuscator)]
 
-        # 1) Collapsed version catches "п.и.з.д.а", "х/у/й", "#пиздец", "/nihuya", "б_л_я", "пизда."
-        cleaned = re.sub(r"[\.\-/\\_#*@~,:;!?\"'()\[\]{}]+", "", raw_token)
+        # 1) Collapsed version catches "п.и.з.д.а", "!Блядина", "х/у/й", "#пиздец", "/nihuya", "б!л!я"
+        cleaned = STRIP_SYMBOLS_RE.sub("", raw_token)
         if cleaned and cleaned != raw_token:
             token_variants.append((cleaned, has_obfuscator))
         if cleaned and CYRILLIC_RE.search(cleaned) and (
@@ -607,11 +615,7 @@ def _extract_swears(text: str) -> tuple[list[str], list[str]]:
             token_variants.append((cleaned.lower().translate(_HOMOGLYPH_TO_CYR), True))
 
         # 2) Split version catches "слово,пизда" or "слово/хуй" without spaces
-        sub_parts = [
-            p
-            for p in re.split(r"[\.\-/\\_#*@~,:;!?\"'()\[\]{}]+", raw_token)
-            if len(p) >= 3
-        ]
+        sub_parts = [p for p in STRIP_SYMBOLS_RE.split(raw_token) if len(p) >= 3]
         for part in sub_parts:
             if all(v != part for v, _ in token_variants):
                 token_variants.append((part, has_obfuscator))

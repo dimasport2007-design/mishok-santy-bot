@@ -24,7 +24,8 @@ WARHAMMER_ART_PAIRS: tuple[tuple[Path, Path], ...] = (
 OMNISSIAH_TITLE = "⚙️ Храм Омніссії"
 OMNISSIAH_KEEP_COMMANDS = {"omnissiah", "mechanicus", "reset_theme", "unomnissiah"}
 MAMONT_ART_PATH = ASSETS_DIR / "mamont.jpg"
-MAMONT_TITLE = "🦣 Мамонт"
+# Telegram Bot API forbids emoji in member tags & admin custom titles (0-16 chars)
+MAMONT_TITLE = "Мамонт"
 
 
 def pick_warhammer_art() -> tuple[Path | None, Path | None]:
@@ -130,14 +131,16 @@ async def restore_group_theme(bot: Bot, db: Database, chat_id: int) -> bool:
 
 
 async def set_mamont_badge(bot: Bot, chat_id: int, user_id: int) -> tuple[bool, str]:
-    """Try to set a group custom badge '🦣 Мамонт' next to the user's name.
+    """Try to set a group badge 'Мамонт' next to the user's name.
 
-    Returns (success, reason) where reason is 'ok', 'owner', 'other_admin', or 'no_rights'.
+    Uses Telegram's setChatMemberTag (can_manage_tags) for regular members first,
+    with fallback to admin custom title (no emoji allowed by Telegram API).
+    Returns (success, reason): 'ok', 'owner', 'other_admin', or 'no_rights'.
     """
     try:
         member = await bot.get_chat_member(chat_id, user_id)
     except TelegramAPIError as exc:
-        logger.debug("Could not inspect chat member %s in %s: %s", user_id, chat_id, exc)
+        logger.warning("Could not inspect chat member %s in %s: %s", user_id, chat_id, exc)
         return False, "no_rights"
 
     if member.status == ChatMemberStatus.CREATOR:
@@ -148,9 +151,17 @@ async def set_mamont_badge(bot: Bot, chat_id: int, user_id: int) -> tuple[bool, 
             await bot.set_chat_administrator_custom_title(chat_id, user_id, MAMONT_TITLE)
             return True, "ok"
         except TelegramAPIError as exc:
-            logger.debug("Could not rename existing admin %s in %s: %s", user_id, chat_id, exc)
+            logger.warning("Could not rename existing admin %s in %s: %s", user_id, chat_id, exc)
             return False, "other_admin"
 
+    # 1) Preferred: native Telegram Member Tag (requires Edit Member Tags right)
+    try:
+        await bot.set_chat_member_tag(chat_id=chat_id, user_id=user_id, tag=MAMONT_TITLE)
+        return True, "ok"
+    except TelegramAPIError as exc:
+        logger.info("set_chat_member_tag failed for %s in %s: %s", user_id, chat_id, exc)
+
+    # 2) Fallback: minimal admin promotion + custom title
     try:
         await bot.promote_chat_member(
             chat_id=chat_id,
@@ -160,21 +171,35 @@ async def set_mamont_badge(bot: Bot, chat_id: int, user_id: int) -> tuple[bool, 
         await bot.set_chat_administrator_custom_title(chat_id, user_id, MAMONT_TITLE)
         return True, "ok"
     except TelegramAPIError as exc:
-        logger.debug("Could not set Mamont badge for %s in %s: %s", user_id, chat_id, exc)
+        logger.warning("Could not set Mamont badge for %s in %s: %s", user_id, chat_id, exc)
         return False, "no_rights"
 
 
 async def clear_mamont_badge(bot: Bot, chat_id: int, user_id: int) -> bool:
-    """Demote a bot-promoted user back to regular member to clear the Mamont badge."""
+    """Clear the 'Мамонт' tag or demote a bot-promoted user back to regular member."""
     try:
-        await bot.promote_chat_member(
-            chat_id=chat_id,
-            user_id=user_id,
-            can_manage_chat=False,
-        )
+        member = await bot.get_chat_member(chat_id, user_id)
+    except TelegramAPIError as exc:
+        logger.warning("Could not inspect chat member %s in %s: %s", user_id, chat_id, exc)
+        return False
+
+    if member.status == ChatMemberStatus.ADMINISTRATOR:
+        try:
+            await bot.promote_chat_member(
+                chat_id=chat_id,
+                user_id=user_id,
+                can_manage_chat=False,
+            )
+            return True
+        except TelegramAPIError as exc:
+            logger.warning("Could not demote admin %s in %s: %s", user_id, chat_id, exc)
+            return False
+
+    try:
+        await bot.set_chat_member_tag(chat_id=chat_id, user_id=user_id, tag="")
         return True
     except TelegramAPIError as exc:
-        logger.debug("Could not clear Mamont badge for %s in %s: %s", user_id, chat_id, exc)
+        logger.warning("Could not clear member tag for %s in %s: %s", user_id, chat_id, exc)
         return False
 
 

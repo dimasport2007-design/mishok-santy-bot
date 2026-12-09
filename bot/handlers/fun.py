@@ -491,9 +491,9 @@ async def cmd_scan(message: Message, command: CommandObject, db: Database) -> No
         else None
     )
 
-    # Rare overflow (~12%, or ~35% if real chat behavior is wild >= 80%)
-    overflow_chance = 35 if (real_score is not None and real_score >= 80) else 12
-    is_overflow = secrets.randbelow(100) < overflow_chance
+    # Ultra-rare overflow: 0.3% baseline (3 in 1000), up to 0.8% for extreme chaos (>= 80%)
+    overflow_per_mille = 8 if (real_score is not None and real_score >= 80) else 3
+    is_overflow = secrets.randbelow(1000) < overflow_per_mille
 
     if is_overflow:
         if not await _safe_edit(

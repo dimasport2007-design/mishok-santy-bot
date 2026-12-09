@@ -41,6 +41,21 @@ SWEAR_ROASTS = (
     "📝 Ельфи акуратно записали цей мат у досьє {user}. У кінці року буде цікаво подивитись /scan 😈",
 )
 
+SWEAR_BYPASS_ROASTS = (
+    "🚨 {user}, ти реально думав, що обманеш систему крапками, слешами чи латиницею? "
+    "Не пробуй обійти правила — ти не хакер, ти просто клоун із +1 до матів у /scan 🤡📝",
+    "🕵️‍♂️ Спроба обійти фільтр матів від {user} провалилася з тріском! "
+    "Хитрий який знайшовся... Мат зараховано в досьє + окрема відмітка в чорному списку Санти 🔥",
+    "⚠️ {user}, оці твої жалюгідні трюки з крапками, хештегами та транслітом — це дитячий садок. "
+    "Не пробуй обійти правила: бот усе бачить, а вугілля вже гріється 🪨😈",
+    "💀 {user} спробував надурити алгоритм і пробив дно. "
+    "Система розумніша за тебе — мат усе одно полетів у базу, а ти спалився на весь чат 📉",
+    "👀 Опа, {user}, вирішив обійти підрахунок матів як геній криптографії? "
+    "Не вийде — спалився за секунду. Матюк записано, ганьба теж 🚨",
+    "🔥 {user}, ховати мати за слешами, крапками й латиницею — це вже клініка. "
+    "Не пробуй обійти правила, Санта все бачить і вже дістає ремінь 🎅🔪",
+)
+
 CAPS_ROASTS = (
     "📢 {user}, вимкни Caps Lock — олені на Північному полюсі аж підстрибнули!",
     "🔇 {user}, не кричи на весь чат, Санта ще не оглух 🎅",
@@ -83,16 +98,26 @@ async def observe_group_message(message: Message, db: Database) -> None:
     if not await db.is_roast_enabled(message.chat.id):
         return
 
-    now = time.monotonic()
-    last = _last_roast_at.get(message.chat.id, 0.0)
-    if (now - last) < ROAST_COOLDOWN_SECONDS:
-        return
-
     user_link = format_user_link(
         message.from_user.id,
         message.from_user.full_name,
         message.from_user.username,
     )
+
+    # 100% immediate hard roast whenever someone tries to bypass swear counting (ignores cooldown!)
+    if analysis.bypassed_swears:
+        try:
+            await message.reply(
+                secrets.choice(SWEAR_BYPASS_ROASTS).format(user=user_link)
+            )
+        except TelegramAPIError as exc:
+            logger.debug("Could not send bypass roast in chat %s: %s", message.chat.id, exc)
+        return
+
+    now = time.monotonic()
+    last = _last_roast_at.get(message.chat.id, 0.0)
+    if (now - last) < ROAST_COOLDOWN_SECONDS:
+        return
 
     reply_text: str | None = None
     if analysis.typos and secrets.randbelow(100) < 70:

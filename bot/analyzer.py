@@ -511,6 +511,26 @@ SWEAR_PATTERNS = (
     ),
 )
 
+# Separate regex for Latin-transliterated UA/RU swears so we know when someone tries translit bypass
+TRANSLIT_SWEAR_RE = re.compile(
+    r"(?<![A-Za-z])("
+    r"blya[td]?\w*|blat\w*|blt|"
+    r"suk[aiueo]?\w*|cyk[aiueo]?\w*|suchk\w*|sychk\w*|"
+    r"(?:na|po|do|ni|o|a|za|ot|vid|pere|roz|raz)?(?:k?h|x)u(?:y|i|j|e|ya|yu|inya)\w*|"
+    r"naher\w*|poher\w*|hern\w*|ahuet\w*|ohuet\w*|"
+    r"(?:s|z|ras|roz|ot|vid|za|na|do|o|u|po|vy|vi|pere)?pizd\w*|pzdc|pzd|pzc|"
+    r"(?:za|na|u|vy|vi|po|pro|do|ot|vid|pod|pid|raz|roz|pere|ob|pri|dolbo|dovbo|sy|zy)?y?eb(?:at|al|an|ash|el|et|it|ut|l|n|k|sh)\w*|"
+    r"(?:za|na|u|po|pro|dolbo|dovbo)?yob\w*|"
+    r"mudak\w*|mudil\w*|"
+    r"(?:[a-z]{1,3})?pid[oa]r\w*|pedik\w*|"
+    r"g[ao]ndon\w*|shly?uh\w*|shalav\w*|zalup\w*|kur[vw]\w*|ubly?ud\w*|mraz\w*|"
+    r"sran\w*|srat\w*|srak\w*|govn\w*|givn\w*|dermo\w*|zhop\w*"
+    r")(?![A-Za-z])",
+    re.IGNORECASE,
+)
+
+OBFUSCATION_CHAR_RE = re.compile(r"[\.\-/\\_#*@~]")
+
 STOP_WORDS: set[str] = {
     # Ukrainian
     "що", "це", "так", "але", "він", "вона", "воно", "вони", "для", "про", "при",
@@ -547,6 +567,7 @@ class MessageAnalysis:
     words: list[str]
     favorite_candidates: list[str]
     swears: list[str]
+    bypassed_swears: list[str]
     typos: list[TypoMatch]
     is_caps: bool
 
@@ -563,40 +584,56 @@ def _is_caps_shouting(text: str) -> bool:
     return (upper_count / len(letters)) >= 0.8
 
 
-def _extract_swears(text: str) -> list[str]:
-    """Detect swears even when obfuscated with dots, slashes, hashtags, or mixed scripts."""
+def _extract_swears(text: str) -> tuple[list[str], list[str]]:
+    """Detect swears and identify bypass attempts (dots, slashes, hashtags, translit, homoglyphs).
+
+    Returns (all_swears, bypassed_swears).
+    """
     found: list[str] = []
+    bypassed: list[str] = []
     seen_positions: set[str] = set()
 
     for raw_token in text.split():
-        token_variants = [raw_token]
-        # 1) Collapsed version catches "п.и.з.д.а", "х/у/й", "#пиздец", "/nihuya", "б_л_я"
+        has_obfuscator = bool(OBFUSCATION_CHAR_RE.search(raw_token))
+        token_variants: list[tuple[str, bool]] = [(raw_token, has_obfuscator)]
+
+        # 1) Collapsed version catches "п.и.з.д.а", "х/у/й", "#пиздец", "/nihuya", "б_л_я", "пизда."
         cleaned = re.sub(r"[\.\-/\\_#*@~,:;!?\"'()\[\]{}]+", "", raw_token)
         if cleaned and cleaned != raw_token:
-            token_variants.append(cleaned)
+            token_variants.append((cleaned, has_obfuscator))
         if cleaned and CYRILLIC_RE.search(cleaned) and (
             LATIN_RE.search(cleaned) or any(ch.isdigit() for ch in cleaned)
         ):
-            token_variants.append(cleaned.lower().translate(_HOMOGLYPH_TO_CYR))
+            token_variants.append((cleaned.lower().translate(_HOMOGLYPH_TO_CYR), True))
 
         # 2) Split version catches "слово,пизда" or "слово/хуй" without spaces
-        sub_parts = [p for p in re.split(r"[\.\-/\\_#*@~,:;!?\"'()\[\]{}]+", raw_token) if len(p) >= 3]
+        sub_parts = [
+            p
+            for p in re.split(r"[\.\-/\\_#*@~,:;!?\"'()\[\]{}]+", raw_token)
+            if len(p) >= 3
+        ]
         for part in sub_parts:
-            if part not in token_variants:
-                token_variants.append(part)
+            if all(v != part for v, _ in token_variants):
+                token_variants.append((part, has_obfuscator))
 
         matched_word: str | None = None
-        for variant in token_variants:
+        is_bypass = False
+        for variant, variant_is_bypass in token_variants:
             for pattern in SWEAR_PATTERNS:
                 m = pattern.search(variant)
                 if m:
                     matched_word = m.group(0).lower()
+                    is_bypass = variant_is_bypass or bool(
+                        TRANSLIT_SWEAR_RE.search(variant)
+                    )
                     break
             if matched_word is not None:
                 break
 
         if matched_word is not None:
             found.append(matched_word)
+            if is_bypass:
+                bypassed.append(matched_word)
 
     # Also catch single-letter spaced bypasses like "х у й" or "б л я"
     spaced_letters = re.sub(
@@ -610,16 +647,18 @@ def _extract_swears(text: str) -> list[str]:
                 key = f"{m.start()}:{m.group(0).lower()}"
                 if key not in seen_positions:
                     seen_positions.add(key)
-                    found.append(m.group(0).lower())
+                    word = m.group(0).lower()
+                    found.append(word)
+                    bypassed.append(word)
 
-    return found
+    return found, bypassed
 
 
 def analyze_message(text: str) -> MessageAnalysis:
     raw_words = WORD_RE.findall(text)
     lower_words = [w.lower() for w in raw_words]
 
-    swears = _extract_swears(text)
+    swears, bypassed_swears = _extract_swears(text)
 
     typos: list[TypoMatch] = []
     seen_typo_words: set[str] = set()
@@ -647,6 +686,7 @@ def analyze_message(text: str) -> MessageAnalysis:
         words=lower_words,
         favorite_candidates=favorite_candidates,
         swears=swears,
+        bypassed_swears=bypassed_swears,
         typos=typos,
         is_caps=_is_caps_shouting(text),
     )

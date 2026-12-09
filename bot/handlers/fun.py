@@ -656,7 +656,7 @@ async def cmd_reset_theme(message: Message, bot: Bot, db: Database) -> None:
         await message.reply("Зараз у групі немає активної тимчасової теми.")
 
 
-@router.message(Command("scam", "mamont", ignore_case=True))
+@router.message(Command("scam", "scum", "skam", "mamont", ignore_case=True))
 async def cmd_scam(
     message: Message, command: CommandObject, bot: Bot, db: Database
 ) -> None:
@@ -703,7 +703,7 @@ async def cmd_scam(
         await message.reply(caption)
 
 
-@router.message(Command("unscam", "unmamont", ignore_case=True))
+@router.message(Command("unscam", "unscum", "unskam", "unmamont", ignore_case=True))
 async def cmd_unscam(
     message: Message, command: CommandObject, bot: Bot, db: Database
 ) -> None:

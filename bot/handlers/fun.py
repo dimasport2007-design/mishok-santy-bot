@@ -14,9 +14,12 @@ from bot.analyzer import compute_sin_score
 from bot.database import Database
 from bot.formatting import format_user_link
 from bot.theme import (
+    MAMONT_ART_PATH,
     activate_omnissiah_theme,
+    clear_mamont_badge,
     pick_warhammer_art,
     restore_group_theme,
+    set_mamont_badge,
 )
 
 router = Router(name="fun")
@@ -155,27 +158,79 @@ ILYA_JOKES = (
     "Просьба заранее спрятать еду и не задавать лишних вопросов.",
 )
 
-ROULETTE_SURVIVE = (
-    "😮‍💨 <b>Клац! Порожньо.</b>\n{user} живе ще один рік — але подарунок усе одно буде скромним.",
-    "🔫 <b>Клац!</b>\nПощастило, {user}. Ельфи розчаровано прибирають чорний пакет назад у комору.",
-    "🎲 <b>Клац!</b>\nТи вижив, {user}. Тепер доведеться далі ходити на роботу/пари — не факт, що це перемога.",
-    "😏 <b>Клац!</b>\nРевольвер пошкодував {user}, але податкова ще подумає.",
-    "🧊 <b>Клац!</b>\nНерви в {user} залізні, хоча пульс щойно підскочив до 180. Живеш!",
-    "🎅 <b>Клац!</b>\nСанта сказав: «Рано ще, {user} навіть не встиг купити подарунок своєму підопічному».",
+ROULETTE_CLICK_LINES: dict[int, tuple[str, ...]] = {
+    1: (
+        "Клац! Молодець, перший постріл пережив...",
+        "Клац! Порожньо — розминка пройдена...",
+        "Клац! Перший пішов, пульс ще в нормі...",
+    ),
+    2: (
+        "Клац! Другий теж порожній, нерви тримають...",
+        "Клац! Ого, ти ще живий, їдемо далі...",
+        "Клац! Пощастило вдруге, ельфи напружились...",
+    ),
+    3: (
+        "Клац! Половину барабана пройдено...",
+        "Клац! Третій порожній — сталеві нерви...",
+        "Клац! Ще живий, хоча куля вже зовсім поруч...",
+    ),
+    4: (
+        "Клац! Четвертий порожній! Залишився ОСТАННІЙ...",
+        "Клац! 4 із 5 позаду — руки вже тремтять...",
+        "Клац! Неймовірно, але ще один постріл попереду...",
+    ),
+    5: (
+        "Клац! П'ЯТИЙ ПОРОЖНІЙ!!",
+        "Клац! УСІ П'ЯТЬ ПОРОЖНІ!!",
+    ),
+}
+
+ROULETTE_DEATH_BY_SHOT: dict[int, tuple[str, ...]] = {
+    1: (
+        "💀 <b>Перший же постріл — і одразу все!</b>\n{user}, ну це талант — вилетіти на 1-му ж пострілі. Лох року визначений достроково, ельфи навіть попкорн не відкрили 🍿🪦",
+        "💀 <b>1-й постріл — миттєвий фініш!</b>\n{user}, твій подарунок офіційно переходить у фонд голодних оленів 🦌⚰️",
+    ),
+    2: (
+        "💀 <b>На 2-му пострілі не пережив!</b>\n{user}, перший пройшов, розслабився — і все, лох. Ельфи вже пакують твій подарунок собі 🔫🪦",
+        "💀 <b>2-й постріл виявився фатальним!</b>\nНу хоч не на першому, {user} — але все одно вибуваєш зі списку чемних 😏⚰️",
+    ),
+    3: (
+        "💀 <b>3-й постріл — екватор не пройдено!</b>\n{user}, рівно посередині барабана удача скінчилася. Ельфи вже грають похоронний Jingle Bells 🎺💀",
+        "💀 <b>На 3-му пострілі все, {user}!</b>\nТвій Таємний Санта щойно з полегшенням видихнув: економія 1000 крон 💸🪦",
+    ),
+    4: (
+        "💀 <b>4-й постріл — так близько до легенди!</b>\nЕх, {user}, три пережив, а на четвертому прилетіло. Записуємо в чорний список до 2035 року 🔥💀",
+        "💀 <b>На 4-му пострілі нерви здали, {user}!</b>\nДо фіналу лишався один крок, а під ялинкою буде лише табличка «Тут міг бути подарунок» ⚰️",
+    ),
+    5: (
+        "💀 <b>ОСТАННІЙ, 5-Й ПОСТРІЛ — БАХ!</b>\n{user}, пережити чотири і зловити кулю за міліметр до перемоги — це найобідніший фінал року! Ельфи аплодують стоячи 👏💥",
+        "💀 <b>5-й постріл — закон підлості в дії!</b>\n{user} уже майже став легендою, але куля чекала саме на п'ятій каморі 😭🪦",
+    ),
+}
+
+ROULETTE_SURVIVED_ALL_5 = (
+    "🏆🔥 <b>КРАСАВЧИК! {user} ПЕРЕЖИВ УСІ 5 ПОСТРІЛІВ ПОСПІЛЬ!</b>\n"
+    "Куля так і залишилась у 6-й каморі (шанс був усього 1 до 6)! "
+    "Сталеві нерви — Санта знімає шапку й видає звання легенди чату 🎅👑",
+    "🏆⚡ <b>НЕЙМОВІРНО! 5 ІЗ 5 ПОРОЖНІХ!</b>\n"
+    "{user} офіційно обіграв російську рулетку! Револьвер здається, подарунок на Новий рік гарантовано 🔫👑",
 )
 
-ROULETTE_BANG = (
-    "💥 <b>БАХ!</b>\n{user} вибуває зі списку чемних! Ельфи вже виносять твій подарунок і ділять його між собою 🪦",
-    "💥 <b>БАХ!</b>\nНе твій день, {user}. Твоє ім'я щойно викреслили з мішка Санти чорним маркером ☠️",
-    "💥 <b>БАХ!</b>\nСанта мовчки зняв шапку. {user}, цього року під ялинкою буде лише табличка «Тут міг бути подарунок» ⚰️",
-    "💥 <b>БАХ!</b>\nВітаю, {user}! Ти виграв безкоштовну путівку в кінець чорного списку до 2035 року 🔥",
-    "💥 <b>БАХ!</b>\nТвій Таємний Санта щойно з полегшенням видихнув: економія 1000 крон, {user} вибув із чату живих 💸💀",
-    "💥 <b>БАХ!</b>\nКритичне влучання по новорічному настрою {user}. Ельфи вже грають похоронний Jingle Bells 🎺🪦",
-)
-
-ROULETTE_MISFIRE = (
-    "🤨 <b>Клац... ОСІЧКА!</b>\n{user}, у барабані була куля, але патрон виявився простроченим із 1998 року — як і твої обіцянки почати нове життя.",
-    "🔧 <b>БАРАБАН ЗАКЛИНИЛО!</b>\n{user}, ти вижив тільки тому, що ельфи збирали цей револьвер із запчастин з AliExpress.",
+SCAM_ROASTS = (
+    "🦣 <b>УВАГА! ВИЯВЛЕНО МАМОНТА!</b>\n\n"
+    "{user} щойно перейшов за посиланням «Забрати безкоштовні 10 000 крон від Санти» "
+    "і продиктував три цифри зі звороту картки 💳🔥",
+    "🦣 <b>ОФІЦІЙНИЙ СЕРТИФІКАТ МАМОНТА ВИДАНО!</b>\n\n"
+    "{user} повірив «службі безпеки банку Північного полюсу» і переказав подарунковий "
+    "бюджет на «безпечний рахунок» оленів 🦌💸",
+    "🦣 <b>МАМОНТ НЕ ВИМРЕ!</b>\n\n"
+    "{user} щойно купив «інвестиційний курс від Таємного Санти» з прибутковістю 500% за ніч "
+    "і тепер позичає на мандарини 📉🍊",
+    "🦣 <b>СКАМ РОКУ!</b>\n\n"
+    "{user} вклав усі свої крони в криптовалюту <code>$SANTA_COIN</code>, яка за 4 хвилини "
+    "впала до нуля. Вітаємо з новим почесним статусом! 📊🪦",
+    "🦣 <b>КЛАСИКА ЖАНРУ!</b>\n\n"
+    "{user} скинув передоплату за «Новий iPhone за 999 крон» і досі виглядає кур'єра-ельфа у вікно 📦💨",
 )
 
 SCAN_LOW = (
@@ -375,21 +430,31 @@ async def cmd_roulette(message: Message) -> None:
         return
 
     user = _mention(message)
-    status = await message.reply(f"🔫 {user} бере револьвер Санти та крутить барабан...")
-    await asyncio.sleep(0.8)
-    if not await _safe_edit(status, f"🔄 Барабан зупиняється... {user} прикладає палець до спуску..."):
-        return
+    header = f"🔫 <b>Російська рулетка для {user}</b> <i>(1 куля в барабані з 6)</i>"
+    status = await message.reply(f"{header}\n\n🔄 Крутимо барабан і заряджаємо 1 кулю...")
     await asyncio.sleep(0.9)
 
-    roll = secrets.randbelow(18)
-    if roll == 0:
-        verdict = secrets.choice(ROULETTE_MISFIRE).format(user=user)
-    elif roll <= 3:
-        verdict = secrets.choice(ROULETTE_BANG).format(user=user)
-    else:
-        verdict = secrets.choice(ROULETTE_SURVIVE).format(user=user)
+    # Real 6-chamber cylinder: bullet is in chamber 1..6 (surviving all 5 happens only when bullet == 6, i.e. 1/6)
+    bullet_chamber = secrets.randbelow(6) + 1
+    log_lines: list[str] = []
 
-    await _safe_edit(status, verdict)
+    for shot in range(1, 6):
+        if shot == bullet_chamber:
+            log_lines.append(f"{shot}️⃣ 💥 <b>БАХ!</b>")
+            verdict = secrets.choice(ROULETTE_DEATH_BY_SHOT[shot]).format(user=user)
+            final_text = f"{header}\n\n" + "\n".join(log_lines) + f"\n\n{verdict}"
+            await _safe_edit(status, final_text)
+            return
+
+        click_line = secrets.choice(ROULETTE_CLICK_LINES[shot])
+        log_lines.append(f"{shot}️⃣ {click_line}")
+        if not await _safe_edit(status, f"{header}\n\n" + "\n".join(log_lines)):
+            return
+        await asyncio.sleep(0.95)
+
+    # Survived all 5 chambers (bullet was in chamber 6!)
+    victory = secrets.choice(ROULETTE_SURVIVED_ALL_5).format(user=user)
+    await _safe_edit(status, f"{header}\n\n" + "\n".join(log_lines) + f"\n\n{victory}")
 
 
 @router.message(Command("scan", "skan", ignore_case=True))
@@ -589,3 +654,74 @@ async def cmd_reset_theme(message: Message, bot: Bot, db: Database) -> None:
         )
     else:
         await message.reply("Зараз у групі немає активної тимчасової теми.")
+
+
+@router.message(Command("scam", "mamont", ignore_case=True))
+async def cmd_scam(
+    message: Message, command: CommandObject, bot: Bot, db: Database
+) -> None:
+    target = await _resolve_target_info(message, command, db)
+    if target is None:
+        query = (command.args or "").strip()
+        if query:
+            await message.reply(
+                f"Не знайшов учасника «<b>{escape(query)}</b>» у базі цього чату.\n"
+                "Спробуй відповісти командою /scam прямо на його повідомлення!"
+            )
+        return
+
+    target_id, target_name, target_username = target
+    user_link = format_user_link(target_id, target_name, target_username)
+    caption = secrets.choice(SCAM_ROASTS).format(user=user_link)
+
+    if message.chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        ok, reason = await set_mamont_badge(bot, message.chat.id, target_id)
+        if ok:
+            caption += (
+                "\n\n🏷️ <b>Офіційно видано плашку «🦣 Мамонт» у цій групі!</b>\n"
+                "<i>(Зняти плашку: /unscam у відповідь на повідомлення)</i>"
+            )
+        elif reason == "owner":
+            caption += (
+                "\n\n<i>(Плашку власнику групи Telegram не дає змінити, "
+                "але весь чат усе бачив 😏)</i>"
+            )
+        elif reason == "other_admin":
+            caption += (
+                "\n\n<i>(Цей адмін призначений не мною, тому Telegram не дає змінити "
+                "йому плашку — але звання Мамонта зараховано 🦣)</i>"
+            )
+        else:
+            caption += (
+                "\n\n<i>(Щоб я ще й ставив плашку «🦣 Мамонт» біля імені в групі, "
+                "дай мені право адміна «Додавання адмінів / Add New Admins»)</i>"
+            )
+
+    if MAMONT_ART_PATH.exists():
+        await message.reply_photo(photo=FSInputFile(MAMONT_ART_PATH), caption=caption)
+    else:
+        await message.reply(caption)
+
+
+@router.message(Command("unscam", "unmamont", ignore_case=True))
+async def cmd_unscam(
+    message: Message, command: CommandObject, bot: Bot, db: Database
+) -> None:
+    if message.chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
+        await message.reply("Команда /unscam працює лише у груповому чаті.")
+        return
+
+    target = await _resolve_target_info(message, command, db)
+    if target is None:
+        await message.reply("Відповідай командою /unscam на повідомлення Мамонта або вкажи його ім'я.")
+        return
+
+    target_id, target_name, target_username = target
+    user_link = format_user_link(target_id, target_name, target_username)
+    cleared = await clear_mamont_badge(bot, message.chat.id, target_id)
+    if cleared:
+        await message.reply(f"✅ З {user_link} знято плашку «🦣 Мамонт». Реабілітований!")
+    else:
+        await message.reply(
+            f"Не вдалося зняти плашку з {user_link} (можливо, вона не була видана мною або немає прав)."
+        )

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from aiogram import BaseMiddleware, Bot
-from aiogram.enums import ChatType
+from aiogram.enums import ChatMemberStatus, ChatType
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import BufferedInputFile, FSInputFile, Message, TelegramObject
 
@@ -23,6 +23,8 @@ WARHAMMER_ART_PAIRS: tuple[tuple[Path, Path], ...] = (
 )
 OMNISSIAH_TITLE = "⚙️ Храм Омніссії"
 OMNISSIAH_KEEP_COMMANDS = {"omnissiah", "mechanicus", "reset_theme", "unomnissiah"}
+MAMONT_ART_PATH = ASSETS_DIR / "mamont.jpg"
+MAMONT_TITLE = "🦣 Мамонт"
 
 
 def pick_warhammer_art() -> tuple[Path | None, Path | None]:
@@ -125,6 +127,55 @@ async def restore_group_theme(bot: Bot, db: Database, chat_id: int) -> bool:
         logger.warning("Could not restore photo in chat %s: %s", chat_id, exc)
 
     return True
+
+
+async def set_mamont_badge(bot: Bot, chat_id: int, user_id: int) -> tuple[bool, str]:
+    """Try to set a group custom badge '🦣 Мамонт' next to the user's name.
+
+    Returns (success, reason) where reason is 'ok', 'owner', 'other_admin', or 'no_rights'.
+    """
+    try:
+        member = await bot.get_chat_member(chat_id, user_id)
+    except TelegramAPIError as exc:
+        logger.debug("Could not inspect chat member %s in %s: %s", user_id, chat_id, exc)
+        return False, "no_rights"
+
+    if member.status == ChatMemberStatus.CREATOR:
+        return False, "owner"
+
+    if member.status == ChatMemberStatus.ADMINISTRATOR:
+        try:
+            await bot.set_chat_administrator_custom_title(chat_id, user_id, MAMONT_TITLE)
+            return True, "ok"
+        except TelegramAPIError as exc:
+            logger.debug("Could not rename existing admin %s in %s: %s", user_id, chat_id, exc)
+            return False, "other_admin"
+
+    try:
+        await bot.promote_chat_member(
+            chat_id=chat_id,
+            user_id=user_id,
+            can_manage_chat=True,
+        )
+        await bot.set_chat_administrator_custom_title(chat_id, user_id, MAMONT_TITLE)
+        return True, "ok"
+    except TelegramAPIError as exc:
+        logger.debug("Could not set Mamont badge for %s in %s: %s", user_id, chat_id, exc)
+        return False, "no_rights"
+
+
+async def clear_mamont_badge(bot: Bot, chat_id: int, user_id: int) -> bool:
+    """Demote a bot-promoted user back to regular member to clear the Mamont badge."""
+    try:
+        await bot.promote_chat_member(
+            chat_id=chat_id,
+            user_id=user_id,
+            can_manage_chat=False,
+        )
+        return True
+    except TelegramAPIError as exc:
+        logger.debug("Could not clear Mamont badge for %s in %s: %s", user_id, chat_id, exc)
+        return False
 
 
 class ThemeAutoRestoreMiddleware(BaseMiddleware):

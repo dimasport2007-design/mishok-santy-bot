@@ -42,9 +42,28 @@ class TestAnalyzer(unittest.TestCase):
         res_more = analyze_message("проебал пздц ніхуя роз'єбав срака wtf stfu asshole")
         self.assertGreaterEqual(len(res_more.swears), 8)
 
+        # Bypass tricks: dots, slashes, hashtags, Latin translit, homoglyphs
+        for bypass_text in (
+            "/nihuya",
+            "Pizda",
+            "/aipidor",
+            "п.и.з.д.а",
+            "х/у/й",
+            "#пиздец",
+            "б.л.я.т.ь.",
+            "cука",
+            "п1зда",
+            "suka blyat",
+            "х у й",
+        ):
+            res_bypass = analyze_message(bypass_text)
+            self.assertGreaterEqual(
+                len(res_bypass.swears), 1, f"Failed to detect swear bypass: {bypass_text!r}"
+            )
+
         # Innocent words must NOT trigger swear detector
         res_clean = analyze_message(
-            "Тебе себе себя веб вебинар просрочка схуднути похудеть хлеб мебель учебник cocktail class assistant употреблять оскорблять"
+            "Тебе себе себя веб вебинар просрочка схуднути похудеть хлеб мебель учебник cocktail class assistant употреблять оскорблять web rebel celebrate"
         )
         self.assertEqual(res_clean.swears, [])
 

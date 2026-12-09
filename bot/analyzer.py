@@ -443,13 +443,36 @@ COMMON_TYPOS: dict[str, str] = {
     "shouldnt": "shouldn't",
 }
 
-# Profanity patterns across Ukrainian, Russian, and English
+# Homoglyph map: Latin lookalikes -> Cyrillic (for catching mixed-script bypasses like "cука" or "п1зда")
+_HOMOGLYPH_TO_CYR = str.maketrans(
+    {
+        "a": "а",
+        "c": "с",
+        "e": "е",
+        "o": "о",
+        "p": "р",
+        "x": "х",
+        "y": "у",
+        "k": "к",
+        "m": "м",
+        "t": "т",
+        "h": "н",
+        "b": "в",
+        "0": "о",
+        "1": "и",
+        "3": "з",
+        "6": "б",
+        "@": "а",
+    }
+)
+
+# Profanity patterns across Ukrainian, Russian, English, AND Latin transliteration of UA/RU swears
 # Careful boundaries avoid false positives on innocent words
-# (e.g. "тебе", "себе", "веб", "просрочка", "употреблять", "class", "cocktail")
+# (e.g. "тебе", "себе", "веб", "просрочка", "употреблять", "class", "cocktail", "web", "rebel")
 SWEAR_PATTERNS = (
     re.compile(
         r"(?<![A-Za-zА-Яа-яЁёІіЇїЄєҐґ])("
-        # UA / RU core roots & prefixed forms
+        # UA / RU Cyrillic core roots & prefixed forms
         r"бля(?:т|ть|д|дь|ха|ць|цьк|ство|)\w*|"
         r"блт|"
         r"сук(?:а|и|у|е|о|ой|ою|ам|ами|ах)?|сучк\w*|сучар\w*|"
@@ -459,7 +482,7 @@ SWEAR_PATTERNS = (
         r"(?:за|на|у|въ|в'|вы|ви|по|про|до|от|отъ|від|від'|под|подъ|під|під'|съ|с'|з'|раз|разъ|роз|роз'|пере|об|объ|об'|при|долбо|довбо|мозго)?[еёєї]б(?:а|у|о|ё|и|я|н|л|ш|ц|с|т|к|ч|ь)\w*|"
         r"(?:в|с)[ёєї]б\w*|"
         r"муда[кч]\w*|мудил\w*|муден\w*|"
-        r"п[иі]д[оа]р\w*|пед[иі]к\w*|"
+        r"(?:[a-zа-яієїґ]{1,3})?п[иі]д[оа]р\w*|пед[иі]к\w*|"
         r"г[ао]ндон\w*|"
         r"шлюх\w*|шалав\w*|проститут\w*|"
         r"залуп\w*|чмо\w*|курв\w*|ублюд\w*|мраз\w*|падл\w*|"
@@ -467,6 +490,18 @@ SWEAR_PATTERNS = (
         r"говн\w*|гівн\w*|дерьм\w*|жоп\w*|"
         # Censored with symbols like б*ять, х*й, п*здец, е*ать
         r"[бБ][*@#][яЯ][тТдД]\w*|[хХ][*@#][йЙяЯюЮеЕєЄ]\w*|[пП][*@#][зЗ][дД]\w*|[еЕєЄїЇ][*@#][аАуУоО]\w*|"
+        # Latin transliteration of UA/RU profanity (e.g. pizda, nihuya, blyat, suka, aipidor, ebat)
+        r"blya[td]?\w*|blat\w*|blt|"
+        r"suk[aiueo]?\w*|cyk[aiueo]?\w*|suchk\w*|sychk\w*|"
+        r"(?:na|po|do|ni|o|a|za|ot|vid|pere|roz|raz)?(?:k?h|x)u(?:y|i|j|e|ya|yu|inya)\w*|"
+        r"naher\w*|poher\w*|hern\w*|ahuet\w*|ohuet\w*|"
+        r"(?:s|z|ras|roz|ot|vid|za|na|do|o|u|po|vy|vi|pere)?pizd\w*|pzdc|pzd|pzc|"
+        r"(?:za|na|u|vy|vi|po|pro|do|ot|vid|pod|pid|raz|roz|pere|ob|pri|dolbo|dovbo|sy|zy)?y?eb(?:at|al|an|ash|el|et|it|ut|l|n|k|sh)\w*|"
+        r"(?:za|na|u|po|pro|dolbo|dovbo)?yob\w*|"
+        r"mudak\w*|mudil\w*|"
+        r"(?:[a-z]{1,3})?pid[oa]r\w*|pedik\w*|"
+        r"g[ao]ndon\w*|shly?uh\w*|shalav\w*|zalup\w*|kur[vw]\w*|ubly?ud\w*|mraz\w*|"
+        r"sran\w*|srat\w*|srak\w*|govn\w*|givn\w*|dermo\w*|zhop\w*|"
         # English profanity
         r"fuck\w*|fck\w*|fuk\w*|motherfuck\w*|wtf|stfu|"
         r"shit\w*|bullshit\w*|bitch\w*|asshole\w*|dumbass\w*|jackass\w*|"
@@ -528,14 +563,63 @@ def _is_caps_shouting(text: str) -> bool:
     return (upper_count / len(letters)) >= 0.8
 
 
+def _extract_swears(text: str) -> list[str]:
+    """Detect swears even when obfuscated with dots, slashes, hashtags, or mixed scripts."""
+    found: list[str] = []
+    seen_positions: set[str] = set()
+
+    for raw_token in text.split():
+        token_variants = [raw_token]
+        # 1) Collapsed version catches "п.и.з.д.а", "х/у/й", "#пиздец", "/nihuya", "б_л_я"
+        cleaned = re.sub(r"[\.\-/\\_#*@~,:;!?\"'()\[\]{}]+", "", raw_token)
+        if cleaned and cleaned != raw_token:
+            token_variants.append(cleaned)
+        if cleaned and CYRILLIC_RE.search(cleaned) and (
+            LATIN_RE.search(cleaned) or any(ch.isdigit() for ch in cleaned)
+        ):
+            token_variants.append(cleaned.lower().translate(_HOMOGLYPH_TO_CYR))
+
+        # 2) Split version catches "слово,пизда" or "слово/хуй" without spaces
+        sub_parts = [p for p in re.split(r"[\.\-/\\_#*@~,:;!?\"'()\[\]{}]+", raw_token) if len(p) >= 3]
+        for part in sub_parts:
+            if part not in token_variants:
+                token_variants.append(part)
+
+        matched_word: str | None = None
+        for variant in token_variants:
+            for pattern in SWEAR_PATTERNS:
+                m = pattern.search(variant)
+                if m:
+                    matched_word = m.group(0).lower()
+                    break
+            if matched_word is not None:
+                break
+
+        if matched_word is not None:
+            found.append(matched_word)
+
+    # Also catch single-letter spaced bypasses like "х у й" or "б л я"
+    spaced_letters = re.sub(
+        r"(?<=\b[A-Za-zА-Яа-яЁёІіЇїЄєҐґ])\s+(?=[A-Za-zА-Яа-яЁёІіЇїЄєҐґ]\b)",
+        "",
+        text,
+    )
+    if spaced_letters != text and not found:
+        for pattern in SWEAR_PATTERNS:
+            for m in pattern.finditer(spaced_letters):
+                key = f"{m.start()}:{m.group(0).lower()}"
+                if key not in seen_positions:
+                    seen_positions.add(key)
+                    found.append(m.group(0).lower())
+
+    return found
+
+
 def analyze_message(text: str) -> MessageAnalysis:
     raw_words = WORD_RE.findall(text)
     lower_words = [w.lower() for w in raw_words]
 
-    swears: list[str] = []
-    for pattern in SWEAR_PATTERNS:
-        for match in pattern.finditer(text):
-            swears.append(match.group(0).lower())
+    swears = _extract_swears(text)
 
     typos: list[TypoMatch] = []
     seen_typo_words: set[str] = set()

@@ -49,7 +49,7 @@ CAPS_ROASTS = (
 router = Router(name="observer")
 router.message.filter(
     F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}),
-    (F.text & ~F.text.startswith("/")) | F.caption,
+    F.text | F.caption,
 )
 
 
@@ -62,16 +62,22 @@ async def observe_group_message(message: Message, db: Database) -> None:
     if not text.strip():
         return
 
+    is_slash_msg = text.lstrip().startswith("/")
     analysis = analyze_message(text)
+
+    # Unmatched slash commands (like /nihuya or /aipidor) are recorded only when they contain swears
+    if is_slash_msg and not analysis.swears:
+        return
+
     await db.record_user_message(
         chat_id=message.chat.id,
         user_id=message.from_user.id,
         full_name=message.from_user.full_name,
         username=message.from_user.username,
         swear_delta=len(analysis.swears),
-        typo_delta=len(analysis.typos),
-        caps_delta=1 if analysis.is_caps else 0,
-        words=analysis.favorite_candidates,
+        typo_delta=0 if is_slash_msg else len(analysis.typos),
+        caps_delta=0 if is_slash_msg else (1 if analysis.is_caps else 0),
+        words=[] if is_slash_msg else analysis.favorite_candidates,
     )
 
     if not await db.is_roast_enabled(message.chat.id):

@@ -26,6 +26,7 @@ from bot.keyboards import (
     wishlist_game_picker_keyboard,
     wishlist_input_keyboard,
 )
+from bot.mode import ModeFilter
 from bot.services import refresh_group_card
 from bot.states import AnonChatStates, WishlistStates
 
@@ -35,8 +36,8 @@ CAPTION_LIMIT = 1024
 WISHLIST_MAX_LEN = 1000
 
 router = Router(name="private")
-router.message.filter(F.chat.type == ChatType.PRIVATE)
-router.callback_query.filter(F.message.chat.type == ChatType.PRIVATE)
+router.message.filter(ModeFilter("santa"), F.chat.type == ChatType.PRIVATE)
+router.callback_query.filter(ModeFilter("santa"), F.message.chat.type == ChatType.PRIVATE)
 
 
 def _parse_game_id(data: str, prefix: str) -> int | None:

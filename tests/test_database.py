@@ -179,6 +179,51 @@ class TestDatabase(unittest.IsolatedAsyncioTestCase):
         assert p2 is not None
         self.assertIsNone(p2.wishlist)
 
+    async def test_mode_reminders_quotes_notes_and_birthdays(self) -> None:
+        from bot.handlers.everyday import parse_duration_seconds
+
+        self.assertEqual(parse_duration_seconds("15m"), 900)
+        self.assertEqual(parse_duration_seconds("2h30m"), 9000)
+        self.assertEqual(parse_duration_seconds("1d"), 86400)
+        self.assertIsNone(parse_duration_seconds("2s"))  # below 10s minimum
+        self.assertIsNone(parse_duration_seconds("abc"))
+
+        # Mode persistence
+        self.assertEqual(await self.db.get_bot_mode(), "santa")
+        await self.db.set_bot_mode("everyday")
+        self.assertEqual(await self.db.get_bot_mode(), "everyday")
+
+        # Reminders
+        rem = await self.db.add_reminder(-10, 1, "Дмитро", "Kurafubu", "Тест", 1000)
+        self.assertEqual(len(await self.db.list_user_reminders(-10, 1)), 1)
+        self.assertEqual(await self.db.pop_due_reminders(999), [])
+        due = await self.db.pop_due_reminders(1000)
+        self.assertEqual([r.id for r in due], [rem.id])
+        self.assertEqual(await self.db.pop_due_reminders(1001), [])
+
+        # Quotes
+        q = await self.db.add_quote(-10, 2, "Ваня", "vanya", "Легендарна фраза", 1)
+        got = await self.db.get_random_quote(-10, author_query="ваня")
+        self.assertIsNotNone(got)
+        assert got is not None
+        self.assertEqual(got.id, q.id)
+        self.assertFalse(await self.db.delete_quote(-10, q.id, requester_id=99, is_admin=False))
+        self.assertTrue(await self.db.delete_quote(-10, q.id, requester_id=1, is_admin=False))
+
+        # Notes
+        n = await self.db.add_note(-10, 1, "Дмитро", "Купити каву")
+        self.assertEqual(len(await self.db.list_notes(-10)), 1)
+        self.assertTrue(await self.db.delete_note(-10, n.id, requester_id=1))
+        self.assertEqual(await self.db.list_notes(-10), [])
+
+        # Birthdays (fires only once per year)
+        await self.db.set_birthday(-10, 1, "Дмитро", "Kurafubu", 14, 5)
+        self.assertEqual(len(await self.db.list_birthdays(-10)), 1)
+        due_b = await self.db.pop_due_birthdays(14, 5, 2027)
+        self.assertEqual(len(due_b), 1)
+        self.assertEqual(await self.db.pop_due_birthdays(14, 5, 2027), [])
+        self.assertEqual(len(await self.db.pop_due_birthdays(14, 5, 2028)), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,6 +9,7 @@ import aiosqlite
 
 GameStatus = Literal["open", "drawn", "cancelled"]
 MessageDirection = Literal["santa_to_target", "target_to_santa"]
+BotMode = Literal["santa", "everyday"]
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,51 @@ class GroupThemeBackup:
     theme_name: str
     original_title: str | None
     original_photo: bytes | None
+
+
+@dataclass(frozen=True)
+class Reminder:
+    id: int
+    chat_id: int
+    user_id: int
+    full_name: str
+    username: str | None
+    text: str
+    due_at: int
+    created_at: str
+
+
+@dataclass(frozen=True)
+class ChatQuote:
+    id: int
+    chat_id: int
+    author_id: int | None
+    author_name: str
+    author_username: str | None
+    text: str
+    saved_by_id: int
+    created_at: str
+
+
+@dataclass(frozen=True)
+class ChatNote:
+    id: int
+    chat_id: int
+    author_id: int
+    author_name: str
+    text: str
+    created_at: str
+
+
+@dataclass(frozen=True)
+class ChatBirthday:
+    chat_id: int
+    user_id: int
+    full_name: str
+    username: str | None
+    day: int
+    month: int
+    last_congratulated_year: int | None
 
 
 SCHEMA_SQL = """
@@ -172,6 +218,60 @@ CREATE TABLE IF NOT EXISTS group_theme_state (
     original_title TEXT,
     original_photo BLOB,
     activated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS bot_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reminders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    full_name TEXT NOT NULL,
+    username TEXT,
+    text TEXT NOT NULL,
+    due_at INTEGER NOT NULL,
+    delivered INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders(delivered, due_at);
+
+CREATE TABLE IF NOT EXISTS chat_quotes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL,
+    author_id INTEGER,
+    author_name TEXT NOT NULL,
+    author_username TEXT,
+    text TEXT NOT NULL,
+    saved_by_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_quotes_chat ON chat_quotes(chat_id);
+
+CREATE TABLE IF NOT EXISTS chat_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL,
+    author_id INTEGER NOT NULL,
+    author_name TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_notes_chat ON chat_notes(chat_id);
+
+CREATE TABLE IF NOT EXISTS chat_birthdays (
+    chat_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    full_name TEXT NOT NULL,
+    username TEXT,
+    day INTEGER NOT NULL,
+    month INTEGER NOT NULL,
+    last_congratulated_year INTEGER,
+    PRIMARY KEY (chat_id, user_id)
 );
 """
 
@@ -325,7 +425,6 @@ class Database:
         )
         await self.conn.commit()
         return cursor.rowcount > 0
-
     async def list_participants(self, game_id: int) -> list[Participant]:
         cursor = await self.conn.execute(
             """
@@ -360,7 +459,6 @@ class Database:
         )
         await self.conn.commit()
         return cursor.rowcount > 0
-
     async def save_draw(self, game_id: int, assignments: dict[int, int]) -> bool:
         """Atomically transition an open game to drawn and persist assignments.
 
@@ -406,7 +504,6 @@ class Database:
         )
         await self.conn.commit()
         return cursor.rowcount > 0
-
     async def get_assignment_for_santa(
         self, game_id: int, santa_id: int
     ) -> AssignmentView | None:
@@ -790,3 +887,375 @@ class Database:
         )
         await self.conn.commit()
         return backup
+
+    async def list_chat_users(self, chat_id: int) -> list[UserChatStats]:
+        cursor = await self.conn.execute(
+            "SELECT * FROM chat_user_stats WHERE chat_id = ? ORDER BY messages_count DESC",
+            (chat_id,),
+        )
+        rows = await cursor.fetchall()
+        return [
+            UserChatStats(
+                chat_id=row["chat_id"],
+                user_id=row["user_id"],
+                full_name=row["full_name"],
+                username=row["username"],
+                messages_count=row["messages_count"],
+                swear_count=row["swear_count"],
+                typo_count=row["typo_count"],
+                caps_count=row["caps_count"],
+            )
+            for row in rows
+        ]
+
+    async def get_state(self, key: str, default: str | None = None) -> str | None:
+        cursor = await self.conn.execute(
+            "SELECT value FROM bot_state WHERE key = ?",
+            (key,),
+        )
+        row = await cursor.fetchone()
+        return row["value"] if row else default
+
+    async def set_state(self, key: str, value: str) -> None:
+        await self.conn.execute(
+            """
+            INSERT INTO bot_state (key, value)
+            VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (key, value),
+        )
+        await self.conn.commit()
+
+    async def get_bot_mode(self) -> BotMode:
+        value = await self.get_state("active_mode", "santa")
+        return "everyday" if value == "everyday" else "santa"
+
+    async def set_bot_mode(self, mode: BotMode) -> None:
+        await self.set_state("active_mode", mode)
+
+    @staticmethod
+    def _row_to_reminder(row: aiosqlite.Row) -> Reminder:
+        return Reminder(
+            id=row["id"],
+            chat_id=row["chat_id"],
+            user_id=row["user_id"],
+            full_name=row["full_name"],
+            username=row["username"],
+            text=row["text"],
+            due_at=row["due_at"],
+            created_at=row["created_at"],
+        )
+
+    async def add_reminder(
+        self,
+        chat_id: int,
+        user_id: int,
+        full_name: str,
+        username: str | None,
+        text: str,
+        due_at: int,
+    ) -> Reminder:
+        cursor = await self.conn.execute(
+            """
+            INSERT INTO reminders (chat_id, user_id, full_name, username, text, due_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (chat_id, user_id, full_name, username, text, due_at),
+        )
+        await self.conn.commit()
+        rem_id = cursor.lastrowid
+        assert rem_id is not None
+        row_cursor = await self.conn.execute(
+            "SELECT * FROM reminders WHERE id = ?", (rem_id,)
+        )
+        row = await row_cursor.fetchone()
+        assert row is not None
+        return self._row_to_reminder(row)
+
+    async def list_user_reminders(
+        self, chat_id: int, user_id: int
+    ) -> list[Reminder]:
+        cursor = await self.conn.execute(
+            """
+            SELECT * FROM reminders
+            WHERE chat_id = ? AND user_id = ? AND delivered = 0
+            ORDER BY due_at ASC
+            """,
+            (chat_id, user_id),
+        )
+        rows = await cursor.fetchall()
+        return [self._row_to_reminder(r) for r in rows]
+
+    async def cancel_reminder(self, reminder_id: int, user_id: int) -> bool:
+        cursor = await self.conn.execute(
+            """
+            UPDATE reminders
+            SET delivered = 1
+            WHERE id = ? AND user_id = ? AND delivered = 0
+            """,
+            (reminder_id, user_id),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+    async def pop_due_reminders(self, now_ts: int) -> list[Reminder]:
+        cursor = await self.conn.execute(
+            """
+            SELECT * FROM reminders
+            WHERE delivered = 0 AND due_at <= ?
+            ORDER BY due_at ASC
+            """,
+            (now_ts,),
+        )
+        rows = await cursor.fetchall()
+        if not rows:
+            return []
+        ids = [(r["id"],) for r in rows]
+        await self.conn.executemany(
+            "UPDATE reminders SET delivered = 1 WHERE id = ?",
+            ids,
+        )
+        await self.conn.commit()
+        return [self._row_to_reminder(r) for r in rows]
+
+    @staticmethod
+    def _row_to_quote(row: aiosqlite.Row) -> ChatQuote:
+        return ChatQuote(
+            id=row["id"],
+            chat_id=row["chat_id"],
+            author_id=row["author_id"],
+            author_name=row["author_name"],
+            author_username=row["author_username"],
+            text=row["text"],
+            saved_by_id=row["saved_by_id"],
+            created_at=row["created_at"],
+        )
+
+    async def add_quote(
+        self,
+        chat_id: int,
+        author_id: int | None,
+        author_name: str,
+        author_username: str | None,
+        text: str,
+        saved_by_id: int,
+    ) -> ChatQuote:
+        cursor = await self.conn.execute(
+            """
+            INSERT INTO chat_quotes (chat_id, author_id, author_name, author_username, text, saved_by_id)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (chat_id, author_id, author_name, author_username, text, saved_by_id),
+        )
+        await self.conn.commit()
+        quote_id = cursor.lastrowid
+        assert quote_id is not None
+        row_cursor = await self.conn.execute(
+            "SELECT * FROM chat_quotes WHERE id = ?", (quote_id,)
+        )
+        row = await row_cursor.fetchone()
+        assert row is not None
+        return self._row_to_quote(row)
+
+    async def get_random_quote(
+        self, chat_id: int, author_query: str | None = None
+    ) -> ChatQuote | None:
+        if author_query:
+            cleaned = author_query.strip().lstrip("@").lower()
+            cursor = await self.conn.execute(
+                "SELECT * FROM chat_quotes WHERE chat_id = ? ORDER BY RANDOM()",
+                (chat_id,),
+            )
+            rows = await cursor.fetchall()
+            for row in rows:
+                q = self._row_to_quote(row)
+                uname = (q.author_username or "").lower()
+                if cleaned in q.author_name.lower() or (uname and cleaned in uname):
+                    return q
+            return None
+
+        cursor = await self.conn.execute(
+            "SELECT * FROM chat_quotes WHERE chat_id = ? ORDER BY RANDOM() LIMIT 1",
+            (chat_id,),
+        )
+        row = await cursor.fetchone()
+        return self._row_to_quote(row) if row else None
+
+    async def list_recent_quotes(
+        self, chat_id: int, limit: int = 10
+    ) -> list[ChatQuote]:
+        cursor = await self.conn.execute(
+            """
+            SELECT * FROM chat_quotes
+            WHERE chat_id = ?
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (chat_id, limit),
+        )
+        rows = await cursor.fetchall()
+        return [self._row_to_quote(r) for r in rows]
+
+    async def delete_quote(
+        self, chat_id: int, quote_id: int, requester_id: int, is_admin: bool = False
+    ) -> bool:
+        if is_admin:
+            cursor = await self.conn.execute(
+                "DELETE FROM chat_quotes WHERE chat_id = ? AND id = ?",
+                (chat_id, quote_id),
+            )
+        else:
+            cursor = await self.conn.execute(
+                "DELETE FROM chat_quotes WHERE chat_id = ? AND id = ? AND saved_by_id = ?",
+                (chat_id, quote_id, requester_id),
+            )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    async def add_note(
+        self, chat_id: int, author_id: int, author_name: str, text: str
+    ) -> ChatNote:
+        cursor = await self.conn.execute(
+            """
+            INSERT INTO chat_notes (chat_id, author_id, author_name, text)
+            VALUES (?, ?, ?, ?)
+            """,
+            (chat_id, author_id, author_name, text),
+        )
+        await self.conn.commit()
+        note_id = cursor.lastrowid
+        assert note_id is not None
+        row_cursor = await self.conn.execute(
+            "SELECT * FROM chat_notes WHERE id = ?", (note_id,)
+        )
+        row = await row_cursor.fetchone()
+        assert row is not None
+        return ChatNote(
+            id=row["id"],
+            chat_id=row["chat_id"],
+            author_id=row["author_id"],
+            author_name=row["author_name"],
+            text=row["text"],
+            created_at=row["created_at"],
+        )
+
+    async def list_notes(self, chat_id: int, limit: int = 20) -> list[ChatNote]:
+        cursor = await self.conn.execute(
+            """
+            SELECT * FROM chat_notes
+            WHERE chat_id = ?
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (chat_id, limit),
+        )
+        rows = await cursor.fetchall()
+        return [
+            ChatNote(
+                id=r["id"],
+                chat_id=r["chat_id"],
+                author_id=r["author_id"],
+                author_name=r["author_name"],
+                text=r["text"],
+                created_at=r["created_at"],
+            )
+            for r in rows
+        ]
+
+    async def delete_note(
+        self, chat_id: int, note_id: int, requester_id: int, is_admin: bool = False
+    ) -> bool:
+        if is_admin:
+            cursor = await self.conn.execute(
+                "DELETE FROM chat_notes WHERE chat_id = ? AND id = ?",
+                (chat_id, note_id),
+            )
+        else:
+            cursor = await self.conn.execute(
+                "DELETE FROM chat_notes WHERE chat_id = ? AND id = ? AND author_id = ?",
+                (chat_id, note_id, requester_id),
+            )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    async def set_birthday(
+        self,
+        chat_id: int,
+        user_id: int,
+        full_name: str,
+        username: str | None,
+        day: int,
+        month: int,
+    ) -> None:
+        await self.conn.execute(
+            """
+            INSERT INTO chat_birthdays (chat_id, user_id, full_name, username, day, month)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(chat_id, user_id) DO UPDATE SET
+                full_name = excluded.full_name,
+                username = excluded.username,
+                day = excluded.day,
+                month = excluded.month
+            """,
+            (chat_id, user_id, full_name, username, day, month),
+        )
+        await self.conn.commit()
+
+    async def list_birthdays(self, chat_id: int) -> list[ChatBirthday]:
+        cursor = await self.conn.execute(
+            """
+            SELECT * FROM chat_birthdays
+            WHERE chat_id = ?
+            ORDER BY month ASC, day ASC
+            """,
+            (chat_id,),
+        )
+        rows = await cursor.fetchall()
+        return [
+            ChatBirthday(
+                chat_id=r["chat_id"],
+                user_id=r["user_id"],
+                full_name=r["full_name"],
+                username=r["username"],
+                day=r["day"],
+                month=r["month"],
+                last_congratulated_year=r["last_congratulated_year"],
+            )
+            for r in rows
+        ]
+
+    async def pop_due_birthdays(
+        self, day: int, month: int, year: int
+    ) -> list[ChatBirthday]:
+        cursor = await self.conn.execute(
+            """
+            SELECT * FROM chat_birthdays
+            WHERE day = ? AND month = ?
+              AND (last_congratulated_year IS NULL OR last_congratulated_year < ?)
+            """,
+            (day, month, year),
+        )
+        rows = await cursor.fetchall()
+        if not rows:
+            return []
+        await self.conn.executemany(
+            """
+            UPDATE chat_birthdays
+            SET last_congratulated_year = ?
+            WHERE chat_id = ? AND user_id = ?
+            """,
+            [(year, r["chat_id"], r["user_id"]) for r in rows],
+        )
+        await self.conn.commit()
+        return [
+            ChatBirthday(
+                chat_id=r["chat_id"],
+                user_id=r["user_id"],
+                full_name=r["full_name"],
+                username=r["username"],
+                day=r["day"],
+                month=r["month"],
+                last_congratulated_year=year,
+            )
+            for r in rows
+        ]

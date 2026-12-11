@@ -18,14 +18,16 @@ from bot.keyboards import (
     santa_target_keyboard,
 )
 from bot.matching import DrawError, create_assignments
+from bot.mode import ModeFilter
 from bot.services import refresh_group_card
 
 logger = logging.getLogger(__name__)
 
 router = Router(name="group")
-router.message.filter(F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}))
+router.message.filter(ModeFilter("santa"), F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}))
 router.callback_query.filter(
-    F.message.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP})
+    ModeFilter("santa"),
+    F.message.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}),
 )
 
 

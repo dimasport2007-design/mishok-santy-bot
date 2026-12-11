@@ -14,6 +14,7 @@ from aiogram.types import FSInputFile, Message, User
 from bot.analyzer import compute_sin_score
 from bot.database import Database
 from bot.formatting import format_user_link
+from bot.mode import ModeFilter
 from bot.theme import (
     MAMONT_ART_PATH,
     activate_omnissiah_theme,
@@ -24,6 +25,7 @@ from bot.theme import (
 )
 
 router = Router(name="fun")
+router.message.filter(ModeFilter("santa"))
 
 SOSAT_JOKES = (
     "🍬 {user}, тримай святковий льодяник! Сьогодні ти точно в списку нечемних, "

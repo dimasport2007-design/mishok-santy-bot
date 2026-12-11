@@ -1,44 +1,90 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
+import time
+from datetime import datetime, timedelta, timezone
+from html import escape
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramAPIError
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import (
-    BotCommand,
-    BotCommandScopeAllGroupChats,
-    BotCommandScopeAllPrivateChats,
-)
 
 from bot.config import load_config
 from bot.database import Database
-from bot.handlers import fun_router, group_router, observer_router, private_router
+from bot.formatting import format_user_link
+from bot.handlers import (
+    everyday_router,
+    fun_router,
+    group_router,
+    observer_router,
+    private_router,
+    switch_router,
+)
+from bot.mode import register_mode_commands
 from bot.theme import ThemeAutoRestoreMiddleware
 
+logger = logging.getLogger(__name__)
+CET_TZ = timezone(timedelta(hours=1))
 
-async def _register_commands(bot: Bot) -> None:
-    await bot.set_my_commands(
-        commands=[
-            BotCommand(command="newgame", description="Створити нову гру Таємного Санти"),
-            BotCommand(command="status", description="Показати статус і список учасників"),
-            BotCommand(command="draw", description="Провести жеребкування"),
-            BotCommand(command="cancelgame", description="Скасувати поточну гру"),
-        ],
-        scope=BotCommandScopeAllGroupChats(),
-    )
-    await bot.set_my_commands(
-        commands=[
-            BotCommand(command="start", description="Запустити бота"),
-            BotCommand(command="my", description="Мої ігри, підопічний і анонімний чат"),
-            BotCommand(command="wishlist", description="Мій вішліст (бачить лише мій Санта)"),
-            BotCommand(command="cancel", description="Скасувати введення повідомлення"),
-            BotCommand(command="help", description="Довідка по командах"),
-        ],
-        scope=BotCommandScopeAllPrivateChats(),
-    )
+
+async def _scheduler_loop(bot: Bot, db: Database) -> None:
+    """Deliver due reminders and birthday congratulations in the background."""
+    while True:
+        try:
+            now_ts = int(time.time())
+            due_reminders = await db.pop_due_reminders(now_ts)
+            for rem in due_reminders:
+                mention = format_user_link(rem.user_id, rem.full_name, rem.username)
+                try:
+                    await bot.send_message(
+                        chat_id=rem.chat_id,
+                        text=(
+                            f"⏰ <b>Нагадування для {mention}:</b>\n\n"
+                            f"<blockquote>{escape(rem.text)}</blockquote>"
+                        ),
+                    )
+                except TelegramAPIError as exc:
+                    logger.warning(
+                        "Failed to deliver reminder %s to chat %s: %s",
+                        rem.id,
+                        rem.chat_id,
+                        exc,
+                    )
+
+            # Check birthdays after 09:00 CET
+            now_local = datetime.now(CET_TZ)
+            if now_local.hour >= 9:
+                due_bdays = await db.pop_due_birthdays(
+                    now_local.day, now_local.month, now_local.year
+                )
+                for bday in due_bdays:
+                    mention = format_user_link(
+                        bday.user_id, bday.full_name, bday.username
+                    )
+                    try:
+                        await bot.send_message(
+                            chat_id=bday.chat_id,
+                            text=(
+                                f"🎂🎉 <b>З Днем народження, {mention}!</b>\n\n"
+                                "Бажаємо міцних нервів, повного гаманця і поменше приводів для підколів у цьому чаті! 🥳🔥"
+                            ),
+                        )
+                    except TelegramAPIError as exc:
+                        logger.warning(
+                            "Failed to send birthday greeting in chat %s: %s",
+                            bday.chat_id,
+                            exc,
+                        )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.exception("Scheduler loop error: %s", exc)
+
+        await asyncio.sleep(5)
 
 
 async def run_bot() -> None:
@@ -57,11 +103,17 @@ async def run_bot() -> None:
     )
     dp = Dispatcher(storage=MemoryStorage())
     dp.message.outer_middleware(ThemeAutoRestoreMiddleware())
+
+    # switch_router is always active; everyday vs santa routers are gated by ModeFilter;
+    # observer_router stays last so it never intercepts real commands.
+    dp.include_router(switch_router)
+    dp.include_router(everyday_router)
     dp.include_router(fun_router)
     dp.include_router(group_router)
     dp.include_router(private_router)
     dp.include_router(observer_router)
 
+    scheduler_task: asyncio.Task[None] | None = None
     try:
         me = await bot.get_me()
         if not me.username:
@@ -70,12 +122,22 @@ async def run_bot() -> None:
         dp["db"] = db
         dp["bot_username"] = me.username
 
-        await _register_commands(bot)
-        logging.getLogger(__name__).info(
-            "Secret Santa bot @%s started (DB: %s)", me.username, config.db_path
+        current_mode = await db.get_bot_mode()
+        await register_mode_commands(bot, current_mode)
+        scheduler_task = asyncio.create_task(_scheduler_loop(bot, db))
+
+        logger.info(
+            "Bot @%s started in mode=%s (DB: %s)",
+            me.username,
+            current_mode,
+            config.db_path,
         )
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
+        if scheduler_task is not None:
+            scheduler_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await scheduler_task
         await db.close()
         await bot.session.close()
 

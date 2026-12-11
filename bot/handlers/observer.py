@@ -61,6 +61,40 @@ CAPS_ROASTS = (
     "🔇 {user}, не кричи на весь чат, Санта ще не оглух 🎅",
 )
 
+# Everyday (non-holiday) dry & dark humor roasts for "everyday" mode
+EVERYDAY_TYPO_FIX_ROASTS = (
+    "📚 «<code>{word}</code>» — це ти пальцями набирав чи головою об клавіатуру? Правильно: «<b>{fix}</b>».",
+    "✍️ Опа, «<code>{word}</code>»! Твоя вчителька мови щойно відчула різкий біль у серці. Пишеться «<b>{fix}</b>».",
+    "🧠 «<code>{word}</code>» — гарна спроба, але орфографія сьогодні померла. Правильно: «<b>{fix}</b>».",
+    "📖 Фіксую «<code>{word}</code>». Гугл-перекладач відмовився це читати — тримай безкоштовну підказку: «<b>{fix}</b>».",
+    "💀 «<code>{word}</code>»... Ну нічого, головне, що ти людина хороша (напевно). Правильно — «<b>{fix}</b>».",
+)
+
+EVERYDAY_TYPO_RAW_ROASTS = (
+    "⌨️ «<code>{word}</code>» — ти це на якій мові написав? Клавіатуру в сервіс чи пальці на перездачу?",
+    "👀 «<code>{word}</code>»... Словник щойно сам закрився й вийшов із кімнати.",
+    "💀 Читаю «<code>{word}</code>» і розумію, що автокорекція давно на тебе махнула рукою.",
+)
+
+EVERYDAY_SWEAR_ROASTS = (
+    "🧼 {user}, словниковий запас на рівні під'їзду 2007 року. Продовжуй, я все записую.",
+    "📉 {user}, ще один такий шедевр — і середній IQ чату впаде нижче кімнатної температури.",
+    "💀 {user}, культурна столиця плаче. Матюк зафіксовано в архіві.",
+    "📝 {user}, спокійніше — нервові клітини не відновлюються, на відміну від твоїх матів.",
+)
+
+EVERYDAY_BYPASS_ROASTS = (
+    "🚨 {user}, ти реально думав, що обдуриш фільтр крапками, слешами чи латиницею? Не пробуй обійти правила — виглядає жалюгідно 🤡",
+    "🕵️‍♂️ {user}, твої «геніальні» трюки з символами та транслітом спалилися за мілісекунду. Хакер із тебе так собі.",
+    "💀 {user} спробував обійти систему і програв алгоритму на 20 рядків коду. Ганьба зафіксована.",
+    "⚠️ {user}, ховати мати за крапками, `!` і хештегами — це дитячий садок. Алгоритм усе бачить.",
+)
+
+EVERYDAY_CAPS_ROASTS = (
+    "📢 {user}, відпусти Caps Lock — у чаті всі й так бачать твій крик душі.",
+    "🔇 {user}, не кричи, тут не базар і всі поки чують нормально.",
+)
+
 router = Router(name="observer")
 router.message.filter(
     F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}),
@@ -98,6 +132,9 @@ async def observe_group_message(message: Message, db: Database) -> None:
     if not await db.is_roast_enabled(message.chat.id):
         return
 
+    mode = await db.get_bot_mode()
+    is_everyday = mode == "everyday"
+
     user_link = format_user_link(
         message.from_user.id,
         message.from_user.full_name,
@@ -106,10 +143,9 @@ async def observe_group_message(message: Message, db: Database) -> None:
 
     # 100% immediate hard roast whenever someone tries to bypass swear counting (ignores cooldown!)
     if analysis.bypassed_swears:
+        pool = EVERYDAY_BYPASS_ROASTS if is_everyday else SWEAR_BYPASS_ROASTS
         try:
-            await message.reply(
-                secrets.choice(SWEAR_BYPASS_ROASTS).format(user=user_link)
-            )
+            await message.reply(secrets.choice(pool).format(user=user_link))
         except TelegramAPIError as exc:
             logger.debug("Could not send bypass roast in chat %s: %s", message.chat.id, exc)
         return
@@ -123,18 +159,22 @@ async def observe_group_message(message: Message, db: Database) -> None:
     if analysis.typos and secrets.randbelow(100) < 70:
         typo = analysis.typos[0]
         if typo.suggestion:
-            reply_text = secrets.choice(TYPO_FIX_ROASTS).format(
+            fix_pool = EVERYDAY_TYPO_FIX_ROASTS if is_everyday else TYPO_FIX_ROASTS
+            reply_text = secrets.choice(fix_pool).format(
                 word=escape(typo.word),
                 fix=escape(typo.suggestion),
             )
         else:
-            reply_text = secrets.choice(TYPO_RAW_ROASTS).format(
+            raw_pool = EVERYDAY_TYPO_RAW_ROASTS if is_everyday else TYPO_RAW_ROASTS
+            reply_text = secrets.choice(raw_pool).format(
                 word=escape(typo.word),
             )
     elif analysis.swears and secrets.randbelow(100) < 40:
-        reply_text = secrets.choice(SWEAR_ROASTS).format(user=user_link)
+        swear_pool = EVERYDAY_SWEAR_ROASTS if is_everyday else SWEAR_ROASTS
+        reply_text = secrets.choice(swear_pool).format(user=user_link)
     elif analysis.is_caps and secrets.randbelow(100) < 45:
-        reply_text = secrets.choice(CAPS_ROASTS).format(user=user_link)
+        caps_pool = EVERYDAY_CAPS_ROASTS if is_everyday else CAPS_ROASTS
+        reply_text = secrets.choice(caps_pool).format(user=user_link)
 
     if reply_text is None:
         return

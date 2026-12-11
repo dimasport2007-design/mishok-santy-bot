@@ -278,6 +278,11 @@ CREATE TABLE IF NOT EXISTS bot_state (
     value TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS chat_modes (
+    chat_id INTEGER PRIMARY KEY,
+    mode TEXT NOT NULL CHECK (mode IN ('santa', 'everyday'))
+);
+
 CREATE TABLE IF NOT EXISTS reminders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     chat_id INTEGER NOT NULL,
@@ -1041,6 +1046,35 @@ class Database:
 
     async def set_bot_mode(self, mode: BotMode) -> None:
         await self.set_state("active_mode", mode)
+
+    async def get_chat_mode(self, chat_id: int) -> BotMode:
+        cursor = await self.conn.execute(
+            "SELECT mode FROM chat_modes WHERE chat_id = ?",
+            (chat_id,),
+        )
+        row = await cursor.fetchone()
+        if row:
+            return "everyday" if row["mode"] == "everyday" else "santa"
+        return await self.get_bot_mode()
+
+    async def set_chat_mode(self, chat_id: int, mode: BotMode) -> None:
+        await self.conn.execute(
+            """
+            INSERT INTO chat_modes (chat_id, mode)
+            VALUES (?, ?)
+            ON CONFLICT(chat_id) DO UPDATE SET mode = excluded.mode
+            """,
+            (chat_id, mode),
+        )
+        await self.conn.commit()
+
+    async def list_chat_modes(self) -> list[tuple[int, BotMode]]:
+        cursor = await self.conn.execute("SELECT chat_id, mode FROM chat_modes")
+        rows = await cursor.fetchall()
+        return [
+            (int(row["chat_id"]), "everyday" if row["mode"] == "everyday" else "santa")
+            for row in rows
+        ]
 
     @staticmethod
     def _row_to_reminder(row: aiosqlite.Row) -> Reminder:

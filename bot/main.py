@@ -25,7 +25,7 @@ from bot.handlers import (
     private_router,
     switch_router,
 )
-from bot.mode import register_mode_commands
+from bot.mode import register_chat_commands, register_mode_commands
 from bot.theme import ThemeAutoRestoreMiddleware
 
 logger = logging.getLogger(__name__)
@@ -126,6 +126,13 @@ async def run_bot() -> None:
 
         current_mode = await db.get_bot_mode()
         await register_mode_commands(bot, current_mode)
+        for override_chat_id, override_mode in await db.list_chat_modes():
+            await register_chat_commands(
+                bot,
+                override_chat_id,
+                is_private=(override_chat_id > 0),
+                mode=override_mode,
+            )
         scheduler_task = asyncio.create_task(_scheduler_loop(bot, db))
 
         logger.info(

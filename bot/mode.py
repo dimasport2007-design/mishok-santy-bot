@@ -6,12 +6,14 @@ import os
 from pathlib import Path
 
 from aiogram import Bot
+from aiogram.enums import ChatType
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import BaseFilter
 from aiogram.types import (
     BotCommand,
     BotCommandScopeAllGroupChats,
     BotCommandScopeAllPrivateChats,
+    BotCommandScopeChat,
     CallbackQuery,
     FSInputFile,
     InputProfilePhotoStatic,
@@ -32,15 +34,23 @@ DEFAULT_OWNER_USERNAMES = {"kurafubu"}
 
 
 class ModeFilter(BaseFilter):
-    """Filter updates so a router only handles events when the bot is in `required_mode`."""
+    """Filter updates so a router only handles events when the current chat is in `required_mode`."""
 
-    def __init__(self, required_mode: BotMode) -> None:
+    def __init__(self, required_mode: BotMode, allow_private: bool = False) -> None:
         self.required_mode = required_mode
+        self.allow_private = allow_private
 
     async def __call__(
         self, event: Message | CallbackQuery, db: Database
     ) -> bool:
-        return (await db.get_bot_mode()) == self.required_mode
+        chat = event.chat if isinstance(event, Message) else (
+            event.message.chat if event.message is not None else None
+        )
+        if chat is None:
+            return (await db.get_bot_mode()) == self.required_mode
+        if self.allow_private and chat.type == ChatType.PRIVATE:
+            return True
+        return (await db.get_chat_mode(chat.id)) == self.required_mode
 
 
 async def is_bot_owner(db: Database, user: User | None) -> bool:
@@ -66,7 +76,7 @@ async def is_bot_owner(db: Database, user: User | None) -> bool:
     return False
 
 
-async def register_mode_commands(bot: Bot, mode: BotMode) -> None:
+def _commands_for_mode(mode: BotMode) -> tuple[list[BotCommand], list[BotCommand]]:
     if mode == "everyday":
         group_cmds = [
             BotCommand(command="battleship", description="Морський бій 10×10 з другом"),
@@ -109,6 +119,8 @@ async def register_mode_commands(bot: Bot, mode: BotMode) -> None:
             BotCommand(command="roll", description="Кинути кубик"),
             BotCommand(command="note", description="Додати нотатку"),
             BotCommand(command="notes", description="Мої нотатки"),
+            BotCommand(command="my", description="Мої ігри Таємного Санти"),
+            BotCommand(command="wishlist", description="Мій вішліст для Таємного Санти"),
             BotCommand(command="help", description="Довідка по командах"),
         ]
     else:
@@ -125,9 +137,30 @@ async def register_mode_commands(bot: Bot, mode: BotMode) -> None:
             BotCommand(command="cancel", description="Скасувати введення повідомлення"),
             BotCommand(command="help", description="Довідка по командах"),
         ]
+    return group_cmds, private_cmds
 
+
+async def register_mode_commands(bot: Bot, mode: BotMode) -> None:
+    group_cmds, private_cmds = _commands_for_mode(mode)
     await bot.set_my_commands(commands=group_cmds, scope=BotCommandScopeAllGroupChats())
     await bot.set_my_commands(commands=private_cmds, scope=BotCommandScopeAllPrivateChats())
+
+
+async def register_chat_commands(
+    bot: Bot, chat_id: int, is_private: bool, mode: BotMode
+) -> bool:
+    group_cmds, private_cmds = _commands_for_mode(mode)
+    cmds = private_cmds if is_private else group_cmds
+    try:
+        await bot.set_my_commands(
+            commands=cmds,
+            scope=BotCommandScopeChat(chat_id=chat_id),
+            request_timeout=8,
+        )
+        return True
+    except TelegramAPIError as exc:
+        logger.warning("Failed to set per-chat commands for %s: %s", chat_id, exc)
+        return False
 
 
 async def apply_bot_persona(bot: Bot, mode: BotMode) -> dict[str, bool]:

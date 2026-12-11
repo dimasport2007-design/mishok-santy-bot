@@ -95,10 +95,6 @@ DISABLED_SANTA_COMMANDS = (
     "status",
     "draw",
     "cancelgame",
-    "my",
-    "my_games",
-    "wishlist",
-    "wish",
     "sosat",
     "give_me_1mil",
     "imperium",
@@ -129,6 +125,27 @@ DISABLED_SANTA_COMMANDS = (
     "unmamont",
     "otkazano",
 )
+
+# In private chats, /my and /wishlist stay active for Secret Santa groups even when DM is in everyday mode.
+DISABLED_SANTA_GROUP_ONLY = (
+    "my",
+    "my_games",
+    "wishlist",
+    "wish",
+)
+
+SANTA_START_EXACT = frozenset({"my", "wishlist"})
+
+
+def _is_not_santa_deeplink(message: Message) -> bool:
+    text = (message.text or "").strip()
+    parts = text.split(maxsplit=1)
+    if len(parts) < 2:
+        return True
+    arg = parts[1].strip()
+    if arg in SANTA_START_EXACT or arg.startswith("join_"):
+        return False
+    return True
 
 
 def parse_duration_seconds(token: str) -> int | None:
@@ -178,7 +195,7 @@ async def _is_group_admin(bot: Bot, chat_id: int, user_id: int) -> bool:
         return False
 
 
-@router.message(CommandStart())
+@router.message(CommandStart(), _is_not_santa_deeplink)
 async def cmd_everyday_start(message: Message) -> None:
     await message.answer(
         "⚡ <b>Привіт! Я Чат-Бот — помічник для твоєї компанії.</b>\n\n"
@@ -1103,6 +1120,10 @@ async def cb_teams_lobby(callback: CallbackQuery) -> None:
 
 
 @router.message(Command(*DISABLED_SANTA_COMMANDS, ignore_case=True))
+@router.message(
+    F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}),
+    Command(*DISABLED_SANTA_GROUP_ONLY, ignore_case=True),
+)
 async def cmd_disabled_in_everyday(message: Message) -> None:
     await message.reply(
         "⚙️ Ця команда недоступна в поточному режимі (<b>Чат-Бот</b>).\n"

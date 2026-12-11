@@ -36,8 +36,19 @@ CAPTION_LIMIT = 1024
 WISHLIST_MAX_LEN = 1000
 
 router = Router(name="private")
-router.message.filter(ModeFilter("santa"), F.chat.type == ChatType.PRIVATE)
-router.callback_query.filter(ModeFilter("santa"), F.message.chat.type == ChatType.PRIVATE)
+# Santa DM flows (/my, /wishlist, join_* deep links, anon Q&A, wishlist FSM) stay active in DM
+# even if the user switched their DM to everyday mode, while plain /start and /help respect chat mode.
+router.message.filter(F.chat.type == ChatType.PRIVATE)
+router.callback_query.filter(F.message.chat.type == ChatType.PRIVATE)
+
+
+def _is_santa_deeplink(message: Message) -> bool:
+    text = (message.text or "").strip()
+    parts = text.split(maxsplit=1)
+    if len(parts) < 2:
+        return False
+    arg = parts[1].strip()
+    return arg in ("my", "wishlist") or arg.startswith("join_")
 
 
 def _parse_game_id(data: str, prefix: str) -> int | None:
@@ -174,7 +185,8 @@ async def _send_relayed_message(
         )
 
 
-@router.message(CommandStart())
+@router.message(CommandStart(), _is_santa_deeplink)
+@router.message(ModeFilter("santa"), CommandStart())
 async def cmd_start(
     message: Message,
     command: CommandObject,
@@ -302,7 +314,7 @@ async def cmd_wishlist(message: Message, db: Database, state: FSMContext) -> Non
     )
 
 
-@router.message(Command("help"))
+@router.message(ModeFilter("santa"), Command("help"))
 async def cmd_help(message: Message) -> None:
     await message.answer(
         "📖 <b>Довідка</b>\n\n"
@@ -318,7 +330,10 @@ async def cmd_help(message: Message) -> None:
     )
 
 
-@router.message(Command("newgame", "new_game", "santa", "status", "draw", "cancelgame"))
+@router.message(
+    ModeFilter("santa"),
+    Command("newgame", "new_game", "santa", "status", "draw", "cancelgame"),
+)
 async def cmd_group_only_hint(message: Message) -> None:
     await message.answer(
         "Ця команда працює у груповому чаті.\n"

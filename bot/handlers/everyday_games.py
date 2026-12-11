@@ -12,7 +12,7 @@ from html import escape
 from aiogram import Bot, F, Router
 from aiogram.enums import ChatType
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramForbiddenError
-from aiogram.filters import Command, CommandObject
+from aiogram.filters import Command, CommandObject, StateFilter
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from bot.battleship import COORD_RE, BattleshipMatch, Board, format_coord, parse_coord
@@ -24,8 +24,8 @@ logger = logging.getLogger(__name__)
 CET_TZ = timezone(timedelta(hours=1))
 
 router = Router(name="everyday_games")
-router.message.filter(ModeFilter("everyday"))
-router.callback_query.filter(ModeFilter("everyday"))
+# Callbacks in DM (e.g. manual 10x10 Battleship) stay active even if the user's DM is in Santa mode.
+router.callback_query.filter(ModeFilter("everyday", allow_private=True))
 
 # Active in-memory Battleship matches: match_id -> BattleshipMatch
 _BS_MATCHES: dict[str, BattleshipMatch] = {}
@@ -242,7 +242,10 @@ async def _apply_shot(
     return toast, False
 
 
-@router.message(Command("battleship", "sea", "morskoy", "morskyi", ignore_case=True))
+@router.message(
+    ModeFilter("everyday"),
+    Command("battleship", "sea", "morskoy", "morskyi", ignore_case=True),
+)
 async def cmd_battleship(message: Message, bot_username: str) -> None:
     if message.from_user is None:
         return
@@ -701,7 +704,11 @@ async def cb_bs_shot(callback: CallbackQuery, bot: Bot) -> None:
     await callback.answer(toast, show_alert=is_over)
 
 
-@router.message(F.text.regexp(COORD_RE))
+@router.message(
+    StateFilter(None),
+    ModeFilter("everyday", allow_private=True),
+    F.text.regexp(COORD_RE),
+)
 async def msg_bs_coord_input(message: Message, bot: Bot) -> None:
     """Handle typed coordinates (e.g. 'B4', 'J10') in both Group (quick) and DM (setup/battle)."""
     if message.from_user is None or not message.text:
@@ -759,7 +766,7 @@ async def msg_bs_coord_input(message: Message, bot: Bot) -> None:
 # --- Reaction Duel (/duel, /dueltop) ---
 
 
-@router.message(Command("duel", ignore_case=True))
+@router.message(ModeFilter("everyday"), Command("duel", ignore_case=True))
 async def cmd_duel(message: Message) -> None:
     if message.from_user is None:
         return
@@ -964,7 +971,7 @@ async def cb_duel_fire(callback: CallbackQuery, db: Database) -> None:
     await callback.answer(f"🏆 Ти переміг за {reaction_ms} мс!", show_alert=True)
 
 
-@router.message(Command("dueltop", ignore_case=True))
+@router.message(ModeFilter("everyday"), Command("dueltop", ignore_case=True))
 async def cmd_dueltop(message: Message, db: Database) -> None:
     stats = await db.list_duel_leaderboard(message.chat.id, limit=10)
     if not stats:
@@ -983,7 +990,7 @@ async def cmd_dueltop(message: Message, db: Database) -> None:
 # --- Chat Leaderboard (/top) ---
 
 
-@router.message(Command("top", "stats", ignore_case=True))
+@router.message(ModeFilter("everyday"), Command("top", "stats", ignore_case=True))
 async def cmd_top(message: Message, db: Database) -> None:
     if message.chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
         await message.reply("Команда /top працює у груповому чаті.")
@@ -1020,7 +1027,7 @@ async def cmd_top(message: Message, db: Database) -> None:
 # --- Magic 8-Ball (/8ball) ---
 
 
-@router.message(Command("8ball", "ball", "shar", ignore_case=True))
+@router.message(ModeFilter("everyday"), Command("8ball", "ball", "shar", ignore_case=True))
 async def cmd_8ball(message: Message, command: CommandObject) -> None:
     q = (command.args or "").strip()
     answer = secrets.choice(EIGHT_BALL_ANSWERS)
@@ -1033,7 +1040,7 @@ async def cmd_8ball(message: Message, command: CommandObject) -> None:
 # --- Daily Title (/daily) ---
 
 
-@router.message(Command("daily", ignore_case=True))
+@router.message(ModeFilter("everyday"), Command("daily", ignore_case=True))
 async def cmd_daily(message: Message, db: Database) -> None:
     if message.chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
         await message.reply("Команда /daily працює у груповому чаті.")
@@ -1082,7 +1089,7 @@ async def cmd_daily(message: Message, db: Database) -> None:
 # --- Ship (/ship) ---
 
 
-@router.message(Command("ship", "match", ignore_case=True))
+@router.message(ModeFilter("everyday"), Command("ship", "match", ignore_case=True))
 async def cmd_ship(message: Message, command: CommandObject, db: Database) -> None:
     raw = (command.args or "").strip()
     name1: str | None = None

@@ -132,7 +132,7 @@ async def observe_group_message(message: Message, db: Database) -> None:
     if not await db.is_roast_enabled(message.chat.id):
         return
 
-    mode = await db.get_bot_mode()
+    mode = await db.get_chat_mode(message.chat.id)
     is_everyday = mode == "everyday"
 
     user_link = format_user_link(

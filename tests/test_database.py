@@ -188,10 +188,23 @@ class TestDatabase(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(parse_duration_seconds("2s"))  # below 10s minimum
         self.assertIsNone(parse_duration_seconds("abc"))
 
-        # Mode persistence
+        # Mode persistence (global + independent per-chat overrides)
         self.assertEqual(await self.db.get_bot_mode(), "santa")
+        self.assertEqual(await self.db.get_chat_mode(-100), "santa")
+
+        await self.db.set_chat_mode(-100, "everyday")
+        await self.db.set_chat_mode(-200, "santa")
+        self.assertEqual(await self.db.get_chat_mode(-100), "everyday")
+        self.assertEqual(await self.db.get_chat_mode(-200), "santa")
+        # Unconfigured chat falls back to global default
+        self.assertEqual(await self.db.get_chat_mode(-300), "santa")
+
         await self.db.set_bot_mode("everyday")
         self.assertEqual(await self.db.get_bot_mode(), "everyday")
+        self.assertEqual(await self.db.get_chat_mode(-300), "everyday")
+        # Explicit per-chat overrides stay independent of global default
+        self.assertEqual(await self.db.get_chat_mode(-200), "santa")
+        self.assertEqual(dict(await self.db.list_chat_modes()), {-100: "everyday", -200: "santa"})
 
         # Reminders
         rem = await self.db.add_reminder(-10, 1, "Дмитро", "Kurafubu", "Тест", 1000)

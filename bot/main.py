@@ -17,6 +17,7 @@ from bot.config import load_config
 from bot.database import Database
 from bot.formatting import format_user_link
 from bot.handlers import (
+    everyday_games_router,
     everyday_router,
     fun_router,
     group_router,
@@ -108,6 +109,7 @@ async def run_bot() -> None:
     # observer_router stays last so it never intercepts real commands.
     dp.include_router(switch_router)
     dp.include_router(everyday_router)
+    dp.include_router(everyday_games_router)
     dp.include_router(fun_router)
     dp.include_router(group_router)
     dp.include_router(private_router)

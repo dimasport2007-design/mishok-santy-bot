@@ -1,20 +1,64 @@
 from __future__ import annotations
 
+import logging
 import re
 import secrets
 import time
 from datetime import date, datetime
 from html import escape
 
+import aiohttp
 from aiogram import Bot, F, Router
 from aiogram.enums import ChatMemberStatus, ChatType
-from aiogram.exceptions import TelegramAPIError
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
-from bot.database import Database
+from bot.database import Database, Meetup, MeetupRsvp
 from bot.formatting import format_user_link
 from bot.mode import ModeFilter
+
+logger = logging.getLogger(__name__)
+
+# In-memory cache for exchange rates: base_currency -> (fetched_at_monotonic, rates_dict)
+_RATE_CACHE: dict[str, tuple[float, dict[str, float]]] = {}
+_RATE_TTL_SECONDS = 1800.0
+
+# In-memory lobbies for /teams without arguments: lobby_id -> {user_id: full_name}
+_TEAM_LOBBIES: dict[str, dict[int, str]] = {}
+
+CURRENCY_ALIASES: dict[str, str] = {
+    "czk": "CZK",
+    "kc": "CZK",
+    "kč": "CZK",
+    "крон": "CZK",
+    "крона": "CZK",
+    "крони": "CZK",
+    "кроны": "CZK",
+    "кч": "CZK",
+    "uah": "UAH",
+    "грн": "UAH",
+    "гривна": "UAH",
+    "гривні": "UAH",
+    "гривень": "UAH",
+    "eur": "EUR",
+    "€": "EUR",
+    "євро": "EUR",
+    "евро": "EUR",
+    "usd": "USD",
+    "$": "USD",
+    "дол": "USD",
+    "долар": "USD",
+    "доларів": "USD",
+    "доллар": "USD",
+    "бакс": "USD",
+    "pln": "PLN",
+    "злот": "PLN",
+    "злотих": "PLN",
+    "gbp": "GBP",
+    "фунт": "GBP",
+    "chf": "CHF",
+}
 
 router = Router(name="everyday")
 router.message.filter(ModeFilter("everyday"))
@@ -146,29 +190,25 @@ async def cmd_everyday_start(message: Message) -> None:
 async def cmd_everyday_help(message: Message) -> None:
     await message.answer(
         "⚡ <b>Команди Чат-Бота</b>\n\n"
-        "<b>🎲 Вирішувач суперечок:</b>\n"
-        "• <code>/choose піца, суші, бургери</code> — обирає випадковий варіант\n"
-        "• <code>/who [питання]</code> — випадково обирає учасника чату\n"
-        "• <code>/coin</code> — підкинути монетку\n"
-        "• <code>/roll [20 або 2d6]</code> — кинути кубик (за замовч. 1–100)\n\n"
-        "<b>💸 Поділ чеку:</b>\n"
-        "• <code>/split 1250 4</code> або <code>/split 1250 4 10%</code> — рахує суму на кожного\n\n"
-        "<b>⏰ Нагадування:</b>\n"
-        "• <code>/remind 30m зайти в дискорд</code> — нагадає вчасно (<code>s/m/h/d</code>)\n"
-        "• <code>/reminders</code> — твої активні нагадування\n\n"
-        "<b>💬 Цитатник чату:</b>\n"
-        "• <code>/quote</code> <i>(у відповідь на повідомлення)</i> — зберегти цитату\n"
-        "• <code>/quotes [ім'я | list]</code> — випадкова цитата або список\n"
-        "• <code>/delquote ID</code> — видалити цитату\n\n"
-        "<b>📝 Спільний блокнот:</b>\n"
-        "• <code>/note текст</code> — зберегти нотатку чату\n"
-        "• <code>/notes</code> — показати всі нотатки\n"
-        "• <code>/delnote ID</code> — видалити нотатку\n\n"
-        "<b>🎂 Дні народження:</b>\n"
-        "• <code>/bday 14.05</code> — записати свій день народження\n"
-        "• <code>/bdays</code> — найближчі дні народження в групі\n\n"
-        "<b>🔥 Інше:</b>\n"
-        "• <code>/roast</code> — увімкнути/вимкнути підколи в чаті (адмін)"
+        "<b>🎮 Ігри та фан:</b>\n"
+        "• <code>/battleship</code> — ⚓ Морський бій 10×10 (кнопки або координати B4)\n"
+        "• <code>/duel</code> <i>(або реплаєм)</i> — 🔫 дуель на реакцію (мс) + <code>/dueltop</code>\n"
+        "• <code>/top</code> — 📊 рейтинг чату (повідомлення, мати, помилки, CAPS)\n"
+        "• <code>/daily</code> — 👑 «Титул дня» з таблицею лідерів\n"
+        "• <code>/8ball питання</code> — 🎱 магічна куля з чорним гумором\n"
+        "• <code>/ship [Ім'я1, Ім'я2]</code> — 💘 мемна сумісність дня\n\n"
+        "<b>🛠️ Корисне для компанії:</b>\n"
+        "• <code>/meetup [подія]</code> — 📅 збір на тусу/катку (Йду / Може / Пас)\n"
+        "• <code>/rate [1000 czk uah]</code> — 💱 живий курс валют (CZK/EUR/USD/UAH)\n"
+        "• <code>/debt</code> і <code>/debts</code> — 💳 облік боргів між друзями\n"
+        "• <code>/split 1250 4 [10%]</code> — 💸 розділити чек\n"
+        "• <code>/teams [імена]</code> — ⚽ поділити на 2 випадкові команди\n"
+        "• <code>/choose А, Б, В</code> / <code>/who</code> / <code>/coin</code> / <code>/roll</code>\n"
+        "• <code>/remind 30m текст</code> / <code>/reminders</code> — ⏰ нагадування\n"
+        "• <code>/quote</code> / <code>/quotes</code> / <code>/delquote</code> — 💬 цитатник\n"
+        "• <code>/note</code> / <code>/notes</code> / <code>/delnote</code> — 📝 блокнот чату\n"
+        "• <code>/bday 14.05</code> / <code>/bdays</code> — 🎂 дні народження\n"
+        "• <code>/roast</code> — 🔥 підколи за помилки, мати й CAPS (адмін)"
     )
 
 
@@ -649,6 +689,417 @@ async def cmd_everyday_roast_toggle(
         await message.reply("🔥 Підколи за помилки, мати та CAPS <b>УВІМКНЕНО</b>!")
     else:
         await message.reply("🤫 Підколи <b>ВИМКНЕНО</b>.")
+
+
+# --- Meetups (/meetup) ---
+
+
+def _format_meetup_card(meetup: Meetup, rsvps: list[MeetupRsvp]) -> str:
+    yes_list = [escape(r.full_name) for r in rsvps if r.status == "yes"]
+    maybe_list = [escape(r.full_name) for r in rsvps if r.status == "maybe"]
+    no_list = [escape(r.full_name) for r in rsvps if r.status == "no"]
+
+    def _fmt(items: list[str]) -> str:
+        return ", ".join(items) if items else "<i>поки нікого</i>"
+
+    return (
+        f"📅 <b>Збір: {escape(meetup.title)}</b>\n\n"
+        f"✅ <b>Йдуть ({len(yes_list)}):</b> {_fmt(yes_list)}\n"
+        f"🤔 <b>Можливо ({len(maybe_list)}):</b> {_fmt(maybe_list)}\n"
+        f"❌ <b>Пас ({len(no_list)}):</b> {_fmt(no_list)}"
+    )
+
+
+def _meetup_keyboard(meetup_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="✅ Йду", callback_data=f"m_rsvp:{meetup_id}:yes"),
+                InlineKeyboardButton(text="🤔 Може", callback_data=f"m_rsvp:{meetup_id}:maybe"),
+                InlineKeyboardButton(text="❌ Пас", callback_data=f"m_rsvp:{meetup_id}:no"),
+            ]
+        ]
+    )
+
+
+@router.message(Command("meetup", "zbir", ignore_case=True))
+async def cmd_meetup(message: Message, command: CommandObject, db: Database) -> None:
+    if message.from_user is None:
+        return
+    title = (command.args or "").strip()[:140] or "Зустріч компанії"
+    meetup = await db.create_meetup(message.chat.id, title, message.from_user.id)
+    await db.set_meetup_rsvp(
+        meetup.id,
+        message.from_user.id,
+        message.from_user.full_name,
+        message.from_user.username,
+        "yes",
+    )
+    rsvps = await db.list_meetup_rsvps(meetup.id)
+    await message.answer(
+        _format_meetup_card(meetup, rsvps),
+        reply_markup=_meetup_keyboard(meetup.id),
+    )
+
+
+@router.callback_query(F.data.startswith("m_rsvp:"))
+async def cb_meetup_rsvp(callback: CallbackQuery, db: Database) -> None:
+    if not callback.data or callback.message is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 3 or not parts[1].isdigit() or parts[2] not in ("yes", "maybe", "no"):
+        await callback.answer("Некоректна кнопка.", show_alert=True)
+        return
+
+    meetup_id = int(parts[1])
+    status = parts[2]
+    meetup = await db.get_meetup(meetup_id)
+    if meetup is None:
+        await callback.answer("Цей збір не знайдено.", show_alert=True)
+        return
+
+    await db.set_meetup_rsvp(
+        meetup.id,
+        callback.from_user.id,
+        callback.from_user.full_name,
+        callback.from_user.username,
+        status,  # type: ignore[arg-type]
+    )
+    rsvps = await db.list_meetup_rsvps(meetup.id)
+    try:
+        await callback.message.edit_text(
+            _format_meetup_card(meetup, rsvps),
+            reply_markup=_meetup_keyboard(meetup.id),
+        )
+    except TelegramBadRequest:
+        pass
+
+    labels = {"yes": "✅ Записано: Йду!", "maybe": "🤔 Записано: Можливо", "no": "❌ Записано: Пас"}
+    await callback.answer(labels[status])
+
+
+# --- Live Currency Converter (/rate) ---
+
+
+def _normalize_currency(token: str) -> str | None:
+    cleaned = token.strip().lower().rstrip(".,")
+    if cleaned in CURRENCY_ALIASES:
+        return CURRENCY_ALIASES[cleaned]
+    if len(cleaned) == 3 and cleaned.isalpha():
+        return cleaned.upper()
+    return None
+
+
+async def _fetch_rates(base: str) -> dict[str, float] | None:
+    now = time.monotonic()
+    cached = _RATE_CACHE.get(base)
+    if cached and (now - cached[0]) < _RATE_TTL_SECONDS:
+        return cached[1]
+
+    url = f"https://open.er-api.com/v6/latest/{base}"
+    try:
+        timeout = aiohttp.ClientTimeout(total=8)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(url) as resp:
+                if resp.status != 200:
+                    return None
+                data = await resp.json()
+                if data.get("result") != "success":
+                    return None
+                rates = data.get("rates")
+                if not isinstance(rates, dict):
+                    return None
+                _RATE_CACHE[base] = (now, rates)
+                return rates
+    except Exception as exc:
+        logger.warning("Currency rate fetch failed for %s: %s", base, exc)
+        return None
+
+
+@router.message(Command("rate", "kurs", "currency", ignore_case=True))
+async def cmd_rate(message: Message, command: CommandObject) -> None:
+    args = (command.args or "").strip().split()
+    if not args:
+        eur_rates = await _fetch_rates("EUR")
+        usd_rates = await _fetch_rates("USD")
+        czk_rates = await _fetch_rates("CZK")
+        if not (eur_rates and usd_rates and czk_rates):
+            await message.reply("⚠️ Не вдалося отримати курси валют. Спробуй через хвилину.")
+            return
+        await message.reply(
+            "💱 <b>Актуальні курси валют</b>\n\n"
+            f"• <b>1 EUR</b> = {eur_rates.get('CZK', 0):.2f} CZK | {eur_rates.get('UAH', 0):.2f} UAH\n"
+            f"• <b>1 USD</b> = {usd_rates.get('CZK', 0):.2f} CZK | {usd_rates.get('UAH', 0):.2f} UAH\n"
+            f"• <b>100 CZK</b> = {czk_rates.get('UAH', 0) * 100:.2f} UAH | {czk_rates.get('EUR', 0) * 100:.2f} EUR\n\n"
+            "<i>Конвертація: <code>/rate 1000 czk uah</code> або <code>/rate 50 eur czk</code></i>"
+        )
+        return
+
+    # Parse: /rate [amount] FROM [TO]
+    amount = 1.0
+    idx = 0
+    try:
+        amount = float(args[0].replace(",", "."))
+        idx = 1
+    except ValueError:
+        amount = 1.0
+        idx = 0
+
+    if idx >= len(args):
+        await message.reply("Приклад: <code>/rate 1000 czk uah</code> або <code>/rate 50 eur czk</code>")
+        return
+
+    src = _normalize_currency(args[idx])
+    dst = _normalize_currency(args[idx + 1]) if (idx + 1) < len(args) else ("UAH" if src == "CZK" else "CZK")
+    if not src or not dst or amount <= 0:
+        await message.reply("Не розпізнав валюту. Приклад: <code>/rate 1000 czk uah</code> (підтримуються CZK, UAH, EUR, USD, PLN, GBP).")
+        return
+
+    rates = await _fetch_rates(src)
+    if not rates or dst not in rates:
+        await message.reply(f"⚠️ Не вдалося знайти курс <b>{escape(src)} → {escape(dst)}</b>.")
+        return
+
+    rate = float(rates[dst])
+    converted = amount * rate
+    await message.reply(
+        f"💱 <b>{amount:g} {src}</b> = <b>{converted:,.2f} {dst}</b>\n"
+        f"<i>(1 {src} = {rate:.4f} {dst})</i>"
+    )
+
+
+# --- Debts (/debt, /debts) ---
+
+
+@router.message(Command("debt", "borg", ignore_case=True))
+async def cmd_debt(message: Message, command: CommandObject, db: Database) -> None:
+    if message.from_user is None:
+        return
+
+    args = (command.args or "").strip().split()
+    reply = message.reply_to_message
+
+    debtor_id: int | None = None
+    debtor_name: str | None = None
+    idx = 0
+
+    if reply is not None and reply.from_user is not None and not reply.from_user.is_bot:
+        debtor_id = reply.from_user.id
+        debtor_name = reply.from_user.full_name
+        idx = 0
+    elif len(args) >= 2:
+        raw_who = args[0]
+        found = await db.find_user_in_chat(message.chat.id, raw_who)
+        if found is not None:
+            debtor_id = found.user_id
+            debtor_name = found.full_name
+        else:
+            debtor_name = raw_who.lstrip("@")
+        idx = 1
+
+    if not debtor_name or idx >= len(args):
+        await message.reply(
+            "💳 <b>Як записати борг:</b>\n"
+            "• Відповіддю на повідомлення друга: <code>/debt 250 за піцу</code>\n"
+            "• Або вказавши ім'я: <code>/debt @vanya 250 за піцу</code>\n"
+            "• Переглянути всі борги: /debts"
+        )
+        return
+
+    try:
+        amount = float(args[idx].replace(",", "."))
+    except ValueError:
+        await message.reply("Некоректна сума. Приклад: <code>/debt @vanya 250 за піцу</code>")
+        return
+
+    if amount <= 0 or amount > 10_000_000:
+        await message.reply("Сума має бути більшою за 0.")
+        return
+
+    currency = "крон"
+    reason_tokens = args[idx + 1 :]
+    if reason_tokens and reason_tokens[0].lower() in ("czk", "uah", "eur", "usd", "грн", "крон", "євро", "евро", "дол"):
+        currency = reason_tokens[0]
+        reason_tokens = reason_tokens[1:]
+    reason = " ".join(reason_tokens).strip()[:200]
+
+    debt = await db.add_debt(
+        chat_id=message.chat.id,
+        creditor_id=message.from_user.id,
+        creditor_name=message.from_user.full_name,
+        debtor_id=debtor_id,
+        debtor_name=debtor_name,
+        amount=amount,
+        currency=currency,
+        reason=reason,
+    )
+    reason_str = f" ({escape(debt.reason)})" if debt.reason else ""
+    await message.reply(
+        f"💳 Борг <b>#{debt.id}</b> записано!\n"
+        f"<b>{escape(debt.debtor_name)}</b> винен <b>{escape(debt.creditor_name)}</b>: "
+        f"<b>{debt.amount:g} {escape(debt.currency)}</b>{reason_str}.\n\n"
+        "<i>Усі активні борги: /debts</i>"
+    )
+
+
+@router.message(Command("debts", "borgy", ignore_case=True))
+async def cmd_debts(message: Message, db: Database) -> None:
+    debts = await db.list_open_debts(message.chat.id, limit=15)
+    if not debts:
+        await message.reply("🎉 У цьому чаті немає відкритих боргів! Усі чисті перед совістю.")
+        return
+
+    lines: list[str] = []
+    buttons: list[list[InlineKeyboardButton]] = []
+    for d in debts:
+        reason_str = f" — <i>{escape(d.reason)}</i>" if d.reason else ""
+        lines.append(
+            f"• <b>#{d.id}</b>: <b>{escape(d.debtor_name)}</b> → <b>{escape(d.creditor_name)}</b>: "
+            f"<b>{d.amount:g} {escape(d.currency)}</b>{reason_str}"
+        )
+        buttons.append(
+            [
+                InlineKeyboardButton(
+                    text=f"✅ Повернув #{d.id} ({d.debtor_name[:16]} {d.amount:g})",
+                    callback_data=f"debt_paid:{d.id}",
+                )
+            ]
+        )
+
+    await message.reply(
+        "💳 <b>Відкриті борги в чаті:</b>\n\n" + "\n".join(lines),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+    )
+
+
+@router.callback_query(F.data.startswith("debt_paid:"))
+async def cb_debt_paid(callback: CallbackQuery, bot: Bot, db: Database) -> None:
+    if not callback.data or callback.message is None:
+        return
+    raw_id = callback.data.split(":", maxsplit=1)[1]
+    if not raw_id.isdigit():
+        await callback.answer("Некоректний ID.", show_alert=True)
+        return
+
+    chat_id = callback.message.chat.id
+    is_admin = (
+        await _is_group_admin(bot, chat_id, callback.from_user.id)
+        if callback.message.chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}
+        else True
+    )
+    paid = await db.mark_debt_paid(chat_id, int(raw_id), callback.from_user.id, is_admin=is_admin)
+    if not paid:
+        await callback.answer(
+            "Закрити борг може лише той, кому винні, або адмін групи (або борг уже закрито).",
+            show_alert=True,
+        )
+        return
+
+    await callback.answer(f"Борг #{raw_id} закрито!")
+    await callback.message.answer(
+        f"✅ Борг <b>#{raw_id}</b> позначено як повернений ({escape(callback.from_user.full_name)})!"
+    )
+
+
+# --- Teams Splitter (/teams) ---
+
+
+def _render_teams_split(names: list[str]) -> str:
+    shuffled = list(names)
+    secrets.SystemRandom().shuffle(shuffled)
+    mid = (len(shuffled) + 1) // 2
+    team_a = shuffled[:mid]
+    team_b = shuffled[mid:]
+    return (
+        "⚽ <b>Команди сформовано!</b>\n\n"
+        f"🔵 <b>Команда 1 ({len(team_a)}):</b>\n"
+        + "\n".join(f"• {escape(n)}" for n in team_a)
+        + f"\n\n🔴 <b>Команда 2 ({len(team_b)}):</b>\n"
+        + "\n".join(f"• {escape(n)}" for n in team_b)
+    )
+
+
+def _format_team_lobby(lobby_id: str, players: dict[int, str]) -> tuple[str, InlineKeyboardMarkup]:
+    if players:
+        plist = "\n".join(f"{i}. {escape(n)}" for i, n in enumerate(players.values(), start=1))
+    else:
+        plist = "<i>Поки нікого</i>"
+    text = (
+        f"⚽ <b>Збір на поділ по командах</b>\n\n"
+        f"👥 <b>Гравці ({len(players)}):</b>\n{plist}\n\n"
+        "<i>Записуйтеся кнопкою нижче (мінімум 2 гравці), потім натисніть «Поділити».</i>"
+    )
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="🙋 Записатися", callback_data=f"tm_join:{lobby_id}"),
+                InlineKeyboardButton(text="🚪 Вийти", callback_data=f"tm_leave:{lobby_id}"),
+            ],
+            [
+                InlineKeyboardButton(text="🎲 Поділити на 2 команди", callback_data=f"tm_go:{lobby_id}"),
+            ],
+        ]
+    )
+    return text, kb
+
+
+@router.message(Command("teams", "team", ignore_case=True))
+async def cmd_teams(message: Message, command: CommandObject) -> None:
+    raw = (command.args or "").strip()
+    if raw:
+        names = [p.strip() for p in re.split(r"[,;\n]+", raw) if p.strip()]
+        if len(names) < 2:
+            await message.reply("Вкажи щонайменше 2 імена через кому, наприклад: <code>/teams Аня, Богдан, Віка, Діма</code>")
+            return
+        await message.reply(_render_teams_split(names))
+        return
+
+    lobby_id = secrets.token_hex(3)
+    players: dict[int, str] = {}
+    if message.from_user is not None:
+        players[message.from_user.id] = message.from_user.full_name
+    _TEAM_LOBBIES[lobby_id] = players
+    text, kb = _format_team_lobby(lobby_id, players)
+    await message.answer(text, reply_markup=kb)
+
+
+@router.callback_query(F.data.startswith(("tm_join:", "tm_leave:", "tm_go:")))
+async def cb_teams_lobby(callback: CallbackQuery) -> None:
+    if not callback.data or callback.message is None:
+        return
+    action, lobby_id = callback.data.split(":", maxsplit=1)
+    players = _TEAM_LOBBIES.get(lobby_id)
+    if players is None:
+        await callback.answer("Цей збір уже завершено.", show_alert=True)
+        return
+
+    if action == "tm_join":
+        players[callback.from_user.id] = callback.from_user.full_name
+        text, kb = _format_team_lobby(lobby_id, players)
+        try:
+            await callback.message.edit_text(text, reply_markup=kb)
+        except TelegramBadRequest:
+            pass
+        await callback.answer("Ти в списку!")
+    elif action == "tm_leave":
+        players.pop(callback.from_user.id, None)
+        text, kb = _format_team_lobby(lobby_id, players)
+        try:
+            await callback.message.edit_text(text, reply_markup=kb)
+        except TelegramBadRequest:
+            pass
+        await callback.answer("Вийшов зі списку.")
+    elif action == "tm_go":
+        if len(players) < 2:
+            await callback.answer("Потрібно щонайменше 2 гравці!", show_alert=True)
+            return
+        names = list(players.values())
+        _TEAM_LOBBIES.pop(lobby_id, None)
+        try:
+            await callback.message.edit_text(_render_teams_split(names), reply_markup=None)
+        except TelegramBadRequest:
+            await callback.message.answer(_render_teams_split(names))
+        await callback.answer("Поділено!")
 
 
 @router.message(Command(*DISABLED_SANTA_COMMANDS, ignore_case=True))

@@ -224,6 +224,32 @@ class TestDatabase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.db.pop_due_birthdays(14, 5, 2027), [])
         self.assertEqual(len(await self.db.pop_due_birthdays(14, 5, 2028)), 1)
 
+        # Meetups
+        m = await self.db.create_meetup(-10, "П'ятниця бар", 1)
+        await self.db.set_meetup_rsvp(m.id, 1, "Дмитро", "Kurafubu", "yes")
+        await self.db.set_meetup_rsvp(m.id, 2, "Ваня", "vanya", "maybe")
+        self.assertEqual(len(await self.db.list_meetup_rsvps(m.id)), 2)
+
+        # Debts
+        d = await self.db.add_debt(-10, 1, "Дмитро", 2, "Ваня", 250.0, "крон", "піца")
+        self.assertEqual(len(await self.db.list_open_debts(-10)), 1)
+        self.assertFalse(await self.db.mark_debt_paid(-10, d.id, requester_id=2, is_admin=False))
+        self.assertTrue(await self.db.mark_debt_paid(-10, d.id, requester_id=1, is_admin=False))
+        self.assertEqual(await self.db.list_open_debts(-10), [])
+
+        # Duels
+        await self.db.record_duel_result(-10, 1, "Дмитро", "Kurafubu", 2, "Ваня", "vanya", 245)
+        board = await self.db.list_duel_leaderboard(-10)
+        self.assertEqual(board[0].user_id, 1)
+        self.assertEqual(board[0].best_ms, 245)
+
+        # Daily titles
+        created1, rec1 = await self.db.save_daily_title(-10, "2026-12-11", 1, "Дмитро", "Kurafubu", "Бос дня")
+        self.assertTrue(created1)
+        created2, rec2 = await self.db.save_daily_title(-10, "2026-12-11", 2, "Ваня", "vanya", "Інший")
+        self.assertFalse(created2)
+        self.assertEqual(rec2.user_id, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

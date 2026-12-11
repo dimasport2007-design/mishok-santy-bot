@@ -124,6 +124,59 @@ class ChatBirthday:
     last_congratulated_year: int | None
 
 
+@dataclass(frozen=True)
+class Meetup:
+    id: int
+    chat_id: int
+    title: str
+    creator_id: int
+    created_at: str
+
+
+@dataclass(frozen=True)
+class MeetupRsvp:
+    meetup_id: int
+    user_id: int
+    full_name: str
+    username: str | None
+    status: Literal["yes", "maybe", "no"]
+
+
+@dataclass(frozen=True)
+class ChatDebt:
+    id: int
+    chat_id: int
+    creditor_id: int
+    creditor_name: str
+    debtor_id: int | None
+    debtor_name: str
+    amount: float
+    currency: str
+    reason: str
+    created_at: str
+
+
+@dataclass(frozen=True)
+class DuelStat:
+    chat_id: int
+    user_id: int
+    full_name: str
+    username: str | None
+    wins: int
+    losses: int
+    best_ms: int | None
+
+
+@dataclass(frozen=True)
+class DailyTitleRecord:
+    chat_id: int
+    day_key: str
+    user_id: int
+    full_name: str
+    username: str | None
+    title: str
+
+
 SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
@@ -272,6 +325,61 @@ CREATE TABLE IF NOT EXISTS chat_birthdays (
     month INTEGER NOT NULL,
     last_congratulated_year INTEGER,
     PRIMARY KEY (chat_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS meetups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    creator_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS meetup_rsvps (
+    meetup_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    full_name TEXT NOT NULL,
+    username TEXT,
+    status TEXT NOT NULL CHECK (status IN ('yes', 'maybe', 'no')),
+    PRIMARY KEY (meetup_id, user_id),
+    FOREIGN KEY (meetup_id) REFERENCES meetups(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS chat_debts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL,
+    creditor_id INTEGER NOT NULL,
+    creditor_name TEXT NOT NULL,
+    debtor_id INTEGER,
+    debtor_name TEXT NOT NULL,
+    amount REAL NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'крон',
+    reason TEXT NOT NULL DEFAULT '',
+    paid INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_debts_chat_paid ON chat_debts(chat_id, paid);
+
+CREATE TABLE IF NOT EXISTS duel_stats (
+    chat_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    full_name TEXT NOT NULL,
+    username TEXT,
+    wins INTEGER NOT NULL DEFAULT 0,
+    losses INTEGER NOT NULL DEFAULT 0,
+    best_ms INTEGER,
+    PRIMARY KEY (chat_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS daily_titles (
+    chat_id INTEGER NOT NULL,
+    day_key TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    full_name TEXT NOT NULL,
+    username TEXT,
+    title TEXT NOT NULL,
+    PRIMARY KEY (chat_id, day_key)
 );
 """
 
@@ -1259,3 +1367,292 @@ class Database:
             )
             for r in rows
         ]
+
+    # --- Meetups ---
+
+    async def create_meetup(self, chat_id: int, title: str, creator_id: int) -> Meetup:
+        cursor = await self.conn.execute(
+            "INSERT INTO meetups (chat_id, title, creator_id) VALUES (?, ?, ?)",
+            (chat_id, title, creator_id),
+        )
+        await self.conn.commit()
+        mid = cursor.lastrowid
+        assert mid is not None
+        row = await (
+            await self.conn.execute("SELECT * FROM meetups WHERE id = ?", (mid,))
+        ).fetchone()
+        assert row is not None
+        return Meetup(
+            id=row["id"],
+            chat_id=row["chat_id"],
+            title=row["title"],
+            creator_id=row["creator_id"],
+            created_at=row["created_at"],
+        )
+
+    async def get_meetup(self, meetup_id: int) -> Meetup | None:
+        row = await (
+            await self.conn.execute("SELECT * FROM meetups WHERE id = ?", (meetup_id,))
+        ).fetchone()
+        if not row:
+            return None
+        return Meetup(
+            id=row["id"],
+            chat_id=row["chat_id"],
+            title=row["title"],
+            creator_id=row["creator_id"],
+            created_at=row["created_at"],
+        )
+
+    async def set_meetup_rsvp(
+        self,
+        meetup_id: int,
+        user_id: int,
+        full_name: str,
+        username: str | None,
+        status: Literal["yes", "maybe", "no"],
+    ) -> None:
+        await self.conn.execute(
+            """
+            INSERT INTO meetup_rsvps (meetup_id, user_id, full_name, username, status)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(meetup_id, user_id) DO UPDATE SET
+                full_name = excluded.full_name,
+                username = excluded.username,
+                status = excluded.status
+            """,
+            (meetup_id, user_id, full_name, username, status),
+        )
+        await self.conn.commit()
+
+    async def list_meetup_rsvps(self, meetup_id: int) -> list[MeetupRsvp]:
+        rows = await (
+            await self.conn.execute(
+                "SELECT * FROM meetup_rsvps WHERE meetup_id = ? ORDER BY user_id ASC",
+                (meetup_id,),
+            )
+        ).fetchall()
+        return [
+            MeetupRsvp(
+                meetup_id=r["meetup_id"],
+                user_id=r["user_id"],
+                full_name=r["full_name"],
+                username=r["username"],
+                status=r["status"],
+            )
+            for r in rows
+        ]
+
+    # --- Debts ---
+
+    async def add_debt(
+        self,
+        chat_id: int,
+        creditor_id: int,
+        creditor_name: str,
+        debtor_id: int | None,
+        debtor_name: str,
+        amount: float,
+        currency: str,
+        reason: str,
+    ) -> ChatDebt:
+        cursor = await self.conn.execute(
+            """
+            INSERT INTO chat_debts (
+                chat_id, creditor_id, creditor_name, debtor_id, debtor_name, amount, currency, reason
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (chat_id, creditor_id, creditor_name, debtor_id, debtor_name, amount, currency, reason),
+        )
+        await self.conn.commit()
+        did = cursor.lastrowid
+        assert did is not None
+        row = await (
+            await self.conn.execute("SELECT * FROM chat_debts WHERE id = ?", (did,))
+        ).fetchone()
+        assert row is not None
+        return ChatDebt(
+            id=row["id"],
+            chat_id=row["chat_id"],
+            creditor_id=row["creditor_id"],
+            creditor_name=row["creditor_name"],
+            debtor_id=row["debtor_id"],
+            debtor_name=row["debtor_name"],
+            amount=row["amount"],
+            currency=row["currency"],
+            reason=row["reason"],
+            created_at=row["created_at"],
+        )
+
+    async def list_open_debts(self, chat_id: int, limit: int = 20) -> list[ChatDebt]:
+        rows = await (
+            await self.conn.execute(
+                """
+                SELECT * FROM chat_debts
+                WHERE chat_id = ? AND paid = 0
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (chat_id, limit),
+            )
+        ).fetchall()
+        return [
+            ChatDebt(
+                id=r["id"],
+                chat_id=r["chat_id"],
+                creditor_id=r["creditor_id"],
+                creditor_name=r["creditor_name"],
+                debtor_id=r["debtor_id"],
+                debtor_name=r["debtor_name"],
+                amount=r["amount"],
+                currency=r["currency"],
+                reason=r["reason"],
+                created_at=r["created_at"],
+            )
+            for r in rows
+        ]
+
+    async def mark_debt_paid(
+        self, chat_id: int, debt_id: int, requester_id: int, is_admin: bool = False
+    ) -> bool:
+        if is_admin:
+            cursor = await self.conn.execute(
+                "UPDATE chat_debts SET paid = 1 WHERE chat_id = ? AND id = ? AND paid = 0",
+                (chat_id, debt_id),
+            )
+        else:
+            cursor = await self.conn.execute(
+                """
+                UPDATE chat_debts SET paid = 1
+                WHERE chat_id = ? AND id = ? AND creditor_id = ? AND paid = 0
+                """,
+                (chat_id, debt_id, requester_id),
+            )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # --- Duels ---
+
+    async def record_duel_result(
+        self,
+        chat_id: int,
+        winner_id: int,
+        winner_name: str,
+        winner_username: str | None,
+        loser_id: int,
+        loser_name: str,
+        loser_username: str | None,
+        reaction_ms: int,
+    ) -> None:
+        await self.conn.execute(
+            """
+            INSERT INTO duel_stats (chat_id, user_id, full_name, username, wins, losses, best_ms)
+            VALUES (?, ?, ?, ?, 1, 0, ?)
+            ON CONFLICT(chat_id, user_id) DO UPDATE SET
+                full_name = excluded.full_name,
+                username = excluded.username,
+                wins = duel_stats.wins + 1,
+                best_ms = CASE
+                    WHEN duel_stats.best_ms IS NULL OR excluded.best_ms < duel_stats.best_ms
+                    THEN excluded.best_ms
+                    ELSE duel_stats.best_ms
+                END
+            """,
+            (chat_id, winner_id, winner_name, winner_username, reaction_ms),
+        )
+        await self.conn.execute(
+            """
+            INSERT INTO duel_stats (chat_id, user_id, full_name, username, wins, losses, best_ms)
+            VALUES (?, ?, ?, ?, 0, 1, NULL)
+            ON CONFLICT(chat_id, user_id) DO UPDATE SET
+                full_name = excluded.full_name,
+                username = excluded.username,
+                losses = duel_stats.losses + 1
+            """,
+            (chat_id, loser_id, loser_name, loser_username),
+        )
+        await self.conn.commit()
+
+    async def list_duel_leaderboard(self, chat_id: int, limit: int = 10) -> list[DuelStat]:
+        rows = await (
+            await self.conn.execute(
+                """
+                SELECT * FROM duel_stats
+                WHERE chat_id = ?
+                ORDER BY wins DESC, COALESCE(best_ms, 999999) ASC
+                LIMIT ?
+                """,
+                (chat_id, limit),
+            )
+        ).fetchall()
+        return [
+            DuelStat(
+                chat_id=r["chat_id"],
+                user_id=r["user_id"],
+                full_name=r["full_name"],
+                username=r["username"],
+                wins=r["wins"],
+                losses=r["losses"],
+                best_ms=r["best_ms"],
+            )
+            for r in rows
+        ]
+
+    # --- Daily titles ---
+
+    async def get_daily_title(self, chat_id: int, day_key: str) -> DailyTitleRecord | None:
+        row = await (
+            await self.conn.execute(
+                "SELECT * FROM daily_titles WHERE chat_id = ? AND day_key = ?",
+                (chat_id, day_key),
+            )
+        ).fetchone()
+        if not row:
+            return None
+        return DailyTitleRecord(
+            chat_id=row["chat_id"],
+            day_key=row["day_key"],
+            user_id=row["user_id"],
+            full_name=row["full_name"],
+            username=row["username"],
+            title=row["title"],
+        )
+
+    async def save_daily_title(
+        self,
+        chat_id: int,
+        day_key: str,
+        user_id: int,
+        full_name: str,
+        username: str | None,
+        title: str,
+    ) -> tuple[bool, DailyTitleRecord]:
+        cursor = await self.conn.execute(
+            """
+            INSERT OR IGNORE INTO daily_titles (chat_id, day_key, user_id, full_name, username, title)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (chat_id, day_key, user_id, full_name, username, title),
+        )
+        await self.conn.commit()
+        created = cursor.rowcount > 0
+        rec = await self.get_daily_title(chat_id, day_key)
+        assert rec is not None
+        return created, rec
+
+    async def list_daily_leaders(self, chat_id: int, limit: int = 5) -> list[tuple[str, int]]:
+        rows = await (
+            await self.conn.execute(
+                """
+                SELECT full_name, COUNT(*) AS cnt
+                FROM daily_titles
+                WHERE chat_id = ?
+                GROUP BY user_id
+                ORDER BY cnt DESC, full_name ASC
+                LIMIT ?
+                """,
+                (chat_id, limit),
+            )
+        ).fetchall()
+        return [(r["full_name"], r["cnt"]) for r in rows]

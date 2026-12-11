@@ -35,10 +35,13 @@ class TestBattleship(unittest.TestCase):
         self.assertEqual(parse_coord("A1"), (0, 0))
         self.assertEqual(parse_coord("j10"), (9, 9))
         self.assertEqual(parse_coord(" b 4 "), (3, 1))
+        self.assertEqual(parse_coord("4-2"), (3, 1))
+        self.assertEqual(parse_coord("10 10"), (9, 9))
         self.assertIsNone(parse_coord("K1"))
         self.assertIsNone(parse_coord("A11"))
-        self.assertEqual(format_coord(3, 1), "B4")
-        self.assertEqual(format_coord(9, 9), "J10")
+        self.assertIsNone(parse_coord("11-1"))
+        self.assertEqual(format_coord(3, 1), "4-2")
+        self.assertEqual(format_coord(9, 9), "10-10")
 
     def test_shooting_and_keyboard_limits(self) -> None:
         board = Board(ships=[{(0, 0), (0, 1)}, {(5, 5)}])

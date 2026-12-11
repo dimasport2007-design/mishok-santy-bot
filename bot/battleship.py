@@ -12,10 +12,12 @@ BOARD_SIZE = 10
 # Classic 10x10 fleet: 1x4, 2x3, 3x2, 4x1 (10 ships, 20 HP total)
 FLEET_SIZES = (4, 3, 3, 2, 2, 2, 1, 1, 1, 1)
 COL_LABELS = ("A", "B", "C", "D", "E", "F", "G", "H", "I", "J")
-# Zero-width space between Regional Indicator emojis prevents them from combining into country flags
-COL_EMOJI_HEADER = "\u200b".join(("🇦", "🇧", "🇨", "🇩", "🇪", "🇫", "🇬", "🇭", "🇮", "🇯"))
 ROW_EMOJIS = ("1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟")
-COORD_RE = re.compile(r"^\s*([A-Ja-j])\s*(10|[1-9])\s*$")
+COL_EMOJI_HEADER = "".join(ROW_EMOJIS)
+# Accepts either numeric "row-col" / "row col" / "row.col" (e.g. "4-2", "10 3") OR classic "B4", "J10"
+COORD_RE = re.compile(
+    r"^\s*(?:([A-Ja-j])\s*(10|[1-9])|(10|[1-9])[\s\-.,:/]+(10|[1-9]))\s*$"
+)
 
 ShotOutcome = Literal["repeat", "miss", "hit", "sunk"]
 BattleMode = Literal["quick", "dm"]
@@ -24,16 +26,20 @@ BoardView = Literal["enemy", "own"]
 
 
 def format_coord(r: int, c: int) -> str:
-    return f"{COL_LABELS[c]}{r + 1}"
+    return f"{r + 1}-{c + 1}"
 
 
 def parse_coord(text: str) -> tuple[int, int] | None:
-    """Parse human coordinate like 'B4' or 'j10' into (row, col) 0-indexed."""
+    """Parse coordinate like '4-2', '4 2', 'B4', or 'j10' into (row, col) 0-indexed."""
     m = COORD_RE.match(text)
     if not m:
         return None
-    col = COL_LABELS.index(m.group(1).upper())
-    row = int(m.group(2)) - 1
+    if m.group(1) is not None:
+        col = COL_LABELS.index(m.group(1).upper())
+        row = int(m.group(2)) - 1
+        return row, col
+    row = int(m.group(3)) - 1
+    col = int(m.group(4)) - 1
     return row, col
 
 
@@ -361,7 +367,7 @@ class BattleshipMatch:
             rows.append(
                 [
                     InlineKeyboardButton(
-                        text=f"{COL_LABELS[c]}{r + 1} {target_board.cell_symbol(r, c, reveal=False)}",
+                        text=f"{r + 1}-{c + 1} {target_board.cell_symbol(r, c, reveal=False)}",
                         callback_data=f"bs_shot:{self.match_id}:{r}:{c}",
                     )
                     for c in range(0, 5)
@@ -370,7 +376,7 @@ class BattleshipMatch:
             rows.append(
                 [
                     InlineKeyboardButton(
-                        text=f"{COL_LABELS[c]}{r + 1} {target_board.cell_symbol(r, c, reveal=False)}",
+                        text=f"{r + 1}-{c + 1} {target_board.cell_symbol(r, c, reveal=False)}",
                         callback_data=f"bs_shot:{self.match_id}:{r}:{c}",
                     )
                     for c in range(5, 10)
@@ -397,9 +403,9 @@ class BattleshipMatch:
         defender = escape(self.defender_player_name())
         grid = self.defender_board().render_labeled_grid(reveal=False)
         prompt = (
-            f"Обери стовпець у <b>рядку {self.selected_row + 1}</b> (або напиши координату в чат, напр. <code>B4</code>):"
+            f"Обери стовпець (1–10) у <b>рядку {self.selected_row + 1}</b> (або напиши <code>4-2</code> / <code>B4</code>):"
             if self.selected_row is not None
-            else "Обери рядок кнопкою нижче або просто напиши координату в чат (напр. <code>B4</code>):"
+            else "Обери рядок кнопкою нижче або напиши координату (напр. <code>4-2</code> або <code>B4</code>):"
         )
         return (
             "⚓ <b>Морський бій (10×10)</b>\n"
@@ -428,9 +434,9 @@ class BattleshipMatch:
         else:
             sel = self.get_setup_row(user_id)
             where = (
-                f"Обери стовпець у <b>рядку {sel + 1}</b> (початок корабля):"
+                f"Обери стовпець (1–10) у <b>рядку {sel + 1}</b> (початок корабля):"
                 if sel is not None
-                else "Обери рядок кнопкою або напиши координату (напр. <code>B4</code>):"
+                else "Обери рядок кнопкою або напиши координату (напр. <code>4-2</code> або <code>B4</code>):"
             )
             status_line = (
                 f"🚢 Корабель <b>{len(board.ships) + 1}/10</b>: "
@@ -511,7 +517,7 @@ class BattleshipMatch:
             rows.append(
                 [
                     InlineKeyboardButton(
-                        text=f"{COL_LABELS[c]}{sel_row + 1} {board.cell_symbol(sel_row, c, reveal=True)}",
+                        text=f"{sel_row + 1}-{c + 1} {board.cell_symbol(sel_row, c, reveal=True)}",
                         callback_data=f"bs_place:{self.match_id}:{sel_row}:{c}",
                     )
                     for c in range(0, 5)
@@ -520,7 +526,7 @@ class BattleshipMatch:
             rows.append(
                 [
                     InlineKeyboardButton(
-                        text=f"{COL_LABELS[c]}{sel_row + 1} {board.cell_symbol(sel_row, c, reveal=True)}",
+                        text=f"{sel_row + 1}-{c + 1} {board.cell_symbol(sel_row, c, reveal=True)}",
                         callback_data=f"bs_place:{self.match_id}:{sel_row}:{c}",
                     )
                     for c in range(5, 10)
@@ -575,11 +581,11 @@ class BattleshipMatch:
         if is_my_turn:
             shot_row = self.get_shot_row(user_id)
             if view == "own":
-                turn_line = "🎯 <b>ТВІЙ ХІД!</b> Перемкнись на поле суперника (або просто напиши координату типу <code>B4</code>)."
+                turn_line = "🎯 <b>ТВІЙ ХІД!</b> Перемкнись на поле суперника (або напиши <code>4-2</code> / <code>B4</code>)."
             elif shot_row is not None:
-                turn_line = f"🎯 <b>ТВІЙ ХІД!</b> Обери стовпець у <b>рядку {shot_row + 1}</b> (або напиши координату):"
+                turn_line = f"🎯 <b>ТВІЙ ХІД!</b> Обери стовпець (1–10) у <b>рядку {shot_row + 1}</b>:"
             else:
-                turn_line = "🎯 <b>ТВІЙ ХІД!</b> Обери рядок нижче або напиши координату (напр. <code>B4</code>):"
+                turn_line = "🎯 <b>ТВІЙ ХІД!</b> Обери рядок нижче або напиши координату (напр. <code>4-2</code>):"
         else:
             turn_line = f"⏳ Зараз хід <b>{opp_name}</b>… (можеш поки переглядати своє поле!)"
 
@@ -630,7 +636,7 @@ class BattleshipMatch:
                 rows.append(
                     [
                         InlineKeyboardButton(
-                            text=f"{COL_LABELS[c]}{shot_row + 1} {opp_board.cell_symbol(shot_row, c, reveal=False)}",
+                            text=f"{shot_row + 1}-{c + 1} {opp_board.cell_symbol(shot_row, c, reveal=False)}",
                             callback_data=f"bs_shot:{self.match_id}:{shot_row}:{c}",
                         )
                         for c in range(0, 5)
@@ -639,7 +645,7 @@ class BattleshipMatch:
                 rows.append(
                     [
                         InlineKeyboardButton(
-                            text=f"{COL_LABELS[c]}{shot_row + 1} {opp_board.cell_symbol(shot_row, c, reveal=False)}",
+                            text=f"{shot_row + 1}-{c + 1} {opp_board.cell_symbol(shot_row, c, reveal=False)}",
                             callback_data=f"bs_shot:{self.match_id}:{shot_row}:{c}",
                         )
                         for c in range(5, 10)

@@ -60,13 +60,41 @@ def format_group_game_card(game: Game, participants: list[Participant]) -> str:
 
 
 def format_target_dm(game: Game, receiver: Participant) -> str:
+    if receiver.wishlist:
+        wishlist_block = (
+            f"\n\n📝 <b>Вішліст вашого підопічного:</b>\n"
+            f"<blockquote>{escape(receiver.wishlist)}</blockquote>"
+        )
+    else:
+        wishlist_block = (
+            "\n\n<i>📝 Підопічний ще не заповнив вішліст — якщо він додасть його пізніше, "
+            "я одразу надішлю його вам сюди!</i>"
+        )
+
     return (
         "🎄 <b>Жеребкування Таємного Санти завершено!</b>\n\n"
         f"👥 Група: <b>{escape(game.chat_title)}</b>\n"
         f"🏷 Гра: <b>{escape(game.title)}</b>\n\n"
-        f"🎁 Ви — Таємний Санта для: {format_participant(receiver)}\n\n"
-        "Ви можете анонімно поставити запитання своєму підопічному "
-        "(наприклад, про побажання до подарунка) — він не дізнається, хто ви."
+        f"🎁 Ви — Таємний Санта для: {format_participant(receiver)}"
+        f"{wishlist_block}\n\n"
+        "Ви також можете анонімно поставити запитання своєму підопічному — "
+        "він не дізнається, хто ви."
+    )
+
+
+def format_wishlist_updated_for_santa(game: Game, receiver: Participant) -> str:
+    if receiver.wishlist:
+        body = (
+            f"📝 <b>Оновлений вішліст:</b>\n"
+            f"<blockquote>{escape(receiver.wishlist)}</blockquote>"
+        )
+    else:
+        body = "<i>Підопічний очистив свій вішліст.</i>"
+
+    return (
+        f"🔔 <b>Ваш підопічний {format_participant(receiver)} оновив вішліст!</b>\n"
+        f"<i>Група «{escape(game.chat_title)}» • {escape(game.title)}</i>\n\n"
+        f"{body}"
     )
 
 

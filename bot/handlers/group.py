@@ -7,11 +7,16 @@ from aiogram import Bot, F, Router
 from aiogram.enums import ChatMemberStatus, ChatType
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramForbiddenError
 from aiogram.filters import Command, CommandObject
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from bot.database import Database, Game, Participant
 from bot.formatting import format_group_game_card, format_participant, format_target_dm
-from bot.keyboards import group_drawn_keyboard, group_open_keyboard, santa_target_keyboard
+from bot.keyboards import (
+    group_drawn_keyboard,
+    group_open_keyboard,
+    open_game_dm_keyboard,
+    santa_target_keyboard,
+)
 from bot.matching import DrawError, create_assignments
 from bot.services import refresh_group_card
 
@@ -243,6 +248,25 @@ async def cmd_cancelgame(
     await message.reply("❌ Гру Таємного Санти скасовано. Можна почати нову командою /newgame.")
 
 
+@router.message(Command("wishlist", "wish", ignore_case=True))
+async def cmd_wishlist_in_group(message: Message, bot_username: str) -> None:
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="🎁 Заповнити вішліст в особистих",
+                    url=f"https://t.me/{bot_username}?start=wishlist",
+                )
+            ]
+        ]
+    )
+    await message.reply(
+        "🤫 Вішліст заповнюється <b>лише в особистих повідомленнях із ботом</b>, "
+        "щоб його бачив тільки твій Таємний Санта!",
+        reply_markup=kb,
+    )
+
+
 @router.callback_query(F.data.startswith("join:"))
 async def cb_join(
     callback: CallbackQuery,
@@ -277,8 +301,10 @@ async def cb_join(
                 f"🎅 Ви приєдналися до Таємного Санти!\n\n"
                 f"👥 Група: <b>{escape(game.chat_title)}</b>\n"
                 f"🏷 Гра: <b>{escape(game.title)}</b>\n\n"
-                "Коли організатор проведе жеребкування, я надішлю сюди ім'я вашого підопічного."
+                "Коли організатор проведе жеребкування, я надішлю сюди ім'я вашого підопічного.\n"
+                "А поки можете заповнити свій вішліст — його побачить <b>лише ваш Санта</b>!"
             ),
+            reply_markup=open_game_dm_keyboard(game.id),
         )
     except (TelegramForbiddenError, TelegramBadRequest):
         await callback.answer(

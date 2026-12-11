@@ -31,6 +31,7 @@ class Participant:
     full_name: str
     username: str | None
     joined_at: str
+    wishlist: str | None = None
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,7 @@ class AssignmentView:
 class UserGameSummary:
     game: Game
     receiver: Participant | None
+    my_wishlist: str | None = None
 
 
 @dataclass(frozen=True)
@@ -100,6 +102,7 @@ CREATE TABLE IF NOT EXISTS participants (
     full_name TEXT NOT NULL,
     username TEXT,
     joined_at TEXT NOT NULL DEFAULT (datetime('now')),
+    wishlist TEXT,
     PRIMARY KEY (game_id, user_id),
     FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE CASCADE
 );
@@ -184,6 +187,11 @@ class Database:
         self._conn = await aiosqlite.connect(str(self.db_path))
         self._conn.row_factory = aiosqlite.Row
         await self._conn.executescript(SCHEMA_SQL)
+        # Safe migration for existing databases created before wishlist support
+        cursor = await self._conn.execute("PRAGMA table_info(participants)")
+        columns = {row["name"] for row in await cursor.fetchall()}
+        if "wishlist" not in columns:
+            await self._conn.execute("ALTER TABLE participants ADD COLUMN wishlist TEXT")
         await self._conn.commit()
 
     async def close(self) -> None:
@@ -219,6 +227,7 @@ class Database:
             full_name=row["full_name"],
             username=row["username"],
             joined_at=row["joined_at"],
+            wishlist=row["wishlist"],
         )
 
     async def get_active_game_by_chat(self, chat_id: int) -> Game | None:
@@ -329,6 +338,29 @@ class Database:
         rows = await cursor.fetchall()
         return [self._row_to_participant(r) for r in rows]
 
+    async def get_participant(self, game_id: int, user_id: int) -> Participant | None:
+        cursor = await self.conn.execute(
+            "SELECT * FROM participants WHERE game_id = ? AND user_id = ?",
+            (game_id, user_id),
+        )
+        row = await cursor.fetchone()
+        return self._row_to_participant(row) if row else None
+
+    async def set_wishlist(
+        self, game_id: int, user_id: int, wishlist: str | None
+    ) -> bool:
+        cleaned = wishlist.strip() if wishlist else None
+        cursor = await self.conn.execute(
+            """
+            UPDATE participants
+            SET wishlist = ?
+            WHERE game_id = ? AND user_id = ?
+            """,
+            (cleaned or None, game_id, user_id),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
     async def save_draw(self, game_id: int, assignments: dict[int, int]) -> bool:
         """Atomically transition an open game to drawn and persist assignments.
 
@@ -386,9 +418,11 @@ class Database:
             """
             SELECT
                 g.game_id AS g_game_id, g.user_id AS g_user_id,
-                g.full_name AS g_full_name, g.username AS g_username, g.joined_at AS g_joined_at,
+                g.full_name AS g_full_name, g.username AS g_username,
+                g.joined_at AS g_joined_at, g.wishlist AS g_wishlist,
                 r.game_id AS r_game_id, r.user_id AS r_user_id,
-                r.full_name AS r_full_name, r.username AS r_username, r.joined_at AS r_joined_at
+                r.full_name AS r_full_name, r.username AS r_username,
+                r.joined_at AS r_joined_at, r.wishlist AS r_wishlist
             FROM assignments a
             JOIN participants g ON g.game_id = a.game_id AND g.user_id = a.giver_id
             JOIN participants r ON r.game_id = a.game_id AND r.user_id = a.receiver_id
@@ -408,6 +442,7 @@ class Database:
                 full_name=row["g_full_name"],
                 username=row["g_username"],
                 joined_at=row["g_joined_at"],
+                wishlist=row["g_wishlist"],
             ),
             receiver=Participant(
                 game_id=row["r_game_id"],
@@ -415,6 +450,7 @@ class Database:
                 full_name=row["r_full_name"],
                 username=row["r_username"],
                 joined_at=row["r_joined_at"],
+                wishlist=row["r_wishlist"],
             ),
         )
 
@@ -429,9 +465,11 @@ class Database:
             """
             SELECT
                 g.game_id AS g_game_id, g.user_id AS g_user_id,
-                g.full_name AS g_full_name, g.username AS g_username, g.joined_at AS g_joined_at,
+                g.full_name AS g_full_name, g.username AS g_username,
+                g.joined_at AS g_joined_at, g.wishlist AS g_wishlist,
                 r.game_id AS r_game_id, r.user_id AS r_user_id,
-                r.full_name AS r_full_name, r.username AS r_username, r.joined_at AS r_joined_at
+                r.full_name AS r_full_name, r.username AS r_username,
+                r.joined_at AS r_joined_at, r.wishlist AS r_wishlist
             FROM assignments a
             JOIN participants g ON g.game_id = a.game_id AND g.user_id = a.giver_id
             JOIN participants r ON r.game_id = a.game_id AND r.user_id = a.receiver_id
@@ -451,6 +489,7 @@ class Database:
                 full_name=row["g_full_name"],
                 username=row["g_username"],
                 joined_at=row["g_joined_at"],
+                wishlist=row["g_wishlist"],
             ),
             receiver=Participant(
                 game_id=row["r_game_id"],
@@ -458,6 +497,7 @@ class Database:
                 full_name=row["r_full_name"],
                 username=row["r_username"],
                 joined_at=row["r_joined_at"],
+                wishlist=row["r_wishlist"],
             ),
         )
 
@@ -466,8 +506,10 @@ class Database:
             """
             SELECT
                 gm.*,
+                p.wishlist AS my_wishlist,
                 r.game_id AS r_game_id, r.user_id AS r_user_id,
-                r.full_name AS r_full_name, r.username AS r_username, r.joined_at AS r_joined_at
+                r.full_name AS r_full_name, r.username AS r_username,
+                r.joined_at AS r_joined_at, r.wishlist AS r_wishlist
             FROM participants p
             JOIN games gm ON gm.id = p.game_id
             LEFT JOIN assignments a ON a.game_id = p.game_id AND a.giver_id = p.user_id
@@ -489,8 +531,15 @@ class Database:
                     full_name=row["r_full_name"],
                     username=row["r_username"],
                     joined_at=row["r_joined_at"],
+                    wishlist=row["r_wishlist"],
                 )
-            summaries.append(UserGameSummary(game=game, receiver=receiver))
+            summaries.append(
+                UserGameSummary(
+                    game=game,
+                    receiver=receiver,
+                    my_wishlist=row["my_wishlist"],
+                )
+            )
         return summaries
 
     async def log_anon_message(

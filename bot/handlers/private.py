@@ -15,19 +15,24 @@ from bot.formatting import (
     format_participant,
     format_santa_question_for_target,
     format_target_reply_for_santa,
+    format_wishlist_updated_for_santa,
 )
 from bot.keyboards import (
     cancel_input_keyboard,
     my_game_drawn_keyboard,
+    open_game_dm_keyboard,
     reply_to_santa_keyboard,
     santa_target_keyboard,
+    wishlist_game_picker_keyboard,
+    wishlist_input_keyboard,
 )
 from bot.services import refresh_group_card
-from bot.states import AnonChatStates
+from bot.states import AnonChatStates, WishlistStates
 
 logger = logging.getLogger(__name__)
 
 CAPTION_LIMIT = 1024
+WISHLIST_MAX_LEN = 1000
 
 router = Router(name="private")
 router.message.filter(F.chat.type == ChatType.PRIVATE)
@@ -55,21 +60,87 @@ async def _send_my_games(message: Message, db: Database) -> None:
 
     for item in games:
         game = item.game
+        my_wish_line = (
+            f"\n📝 Ваш вішліст:\n<blockquote>{escape(item.my_wishlist)}</blockquote>"
+            if item.my_wishlist
+            else "\n📝 Ваш вішліст: <i>ще не заповнено</i>"
+        )
         if game.status == "open":
             await message.answer(
                 f"⏳ <b>{escape(game.title)}</b>\n"
                 f"👥 Група: <b>{escape(game.chat_title)}</b>\n"
                 "Статус: триває набір учасників. Чекаємо на жеребкування!"
+                f"{my_wish_line}",
+                reply_markup=open_game_dm_keyboard(game.id),
             )
         elif game.status == "drawn" and item.receiver is not None:
+            target_wish_block = (
+                f"\n📝 <b>Вішліст підопічного:</b>\n<blockquote>{escape(item.receiver.wishlist)}</blockquote>"
+                if item.receiver.wishlist
+                else "\n📝 Вішліст підопічного: <i>ще не заповнено</i>"
+            )
             await message.answer(
                 f"🎄 <b>{escape(game.title)}</b>\n"
                 f"👥 Група: <b>{escape(game.chat_title)}</b>\n\n"
-                f"🎁 Ваш підопічний: {format_participant(item.receiver)}\n\n"
-                "Скористайтеся кнопками нижче, щоб анонімно написати підопічному "
-                "або відповісти своєму Таємному Санті:",
+                f"🎁 Ваш підопічний: {format_participant(item.receiver)}"
+                f"{target_wish_block}"
+                f"{my_wish_line}\n\n"
+                "Скористайтеся кнопками нижче, щоб анонімно написати підопічному, "
+                "відповісти Санті або оновити свій вішліст:",
                 reply_markup=my_game_drawn_keyboard(game.id),
             )
+
+
+async def _prompt_wishlist_editor(
+    message: Message, db: Database, state: FSMContext, game_id: int, user_id: int
+) -> bool:
+    game = await db.get_game(game_id)
+    participant = await db.get_participant(game_id, user_id)
+    if not game or game.status not in ("open", "drawn") or participant is None:
+        return False
+
+    await state.set_state(WishlistStates.waiting_wishlist_text)
+    await state.update_data(game_id=game_id)
+
+    current_block = (
+        f"\n\n📝 <b>Поточний вішліст:</b>\n<blockquote>{escape(participant.wishlist)}</blockquote>"
+        if participant.wishlist
+        else ""
+    )
+    await message.answer(
+        f"🎁 <b>Вішліст для гри «{escape(game.title)}»</b>\n"
+        f"<i>Група «{escape(game.chat_title)}»</i>"
+        f"{current_block}\n\n"
+        "Напишіть одним повідомленням, що б ви хотіли отримати в подарунок "
+        f"(до {WISHLIST_MAX_LEN} символів). Його побачить <b>лише ваш Таємний Санта</b>!",
+        reply_markup=wishlist_input_keyboard(game_id, has_existing=bool(participant.wishlist)),
+    )
+    return True
+
+
+async def _notify_santa_of_wishlist(
+    bot: Bot, db: Database, game_id: int, user_id: int
+) -> bool:
+    assignment = await db.get_santa_for_receiver(game_id, user_id)
+    if assignment is None:
+        return False
+    try:
+        await bot.send_message(
+            chat_id=assignment.giver.user_id,
+            text=format_wishlist_updated_for_santa(
+                assignment.game, assignment.receiver
+            ),
+            reply_markup=santa_target_keyboard(game_id),
+        )
+        return True
+    except (TelegramForbiddenError, TelegramBadRequest) as exc:
+        logger.warning(
+            "Could not notify Santa %s about wishlist update in game %s: %s",
+            assignment.giver.user_id,
+            game_id,
+            exc,
+        )
+        return False
 
 
 async def _send_relayed_message(
@@ -165,17 +236,24 @@ async def cmd_start(
                 f"🎅 Ви успішно приєдналися до Таємного Санти!\n\n"
                 f"👥 Група: <b>{escape(game.chat_title)}</b>\n"
                 f"🏷 Гра: <b>{escape(game.title)}</b>\n\n"
-                "Коли організатор проведе жеребкування, я надішлю сюди ім'я вашого підопічного."
+                "Коли організатор проведе жеребкування, я надішлю сюди ім'я вашого підопічного.\n"
+                "А поки можете заповнити свій вішліст — його побачить <b>лише ваш Санта</b>!",
+                reply_markup=open_game_dm_keyboard(game.id),
             )
         else:
             await message.answer(
                 f"Ви вже берете участь у грі <b>{escape(game.title)}</b> "
-                f"(група «{escape(game.chat_title)}»)! 🎅"
+                f"(група «{escape(game.chat_title)}»)! 🎅",
+                reply_markup=open_game_dm_keyboard(game.id),
             )
         return
 
     if args == "my":
         await _send_my_games(message, db)
+        return
+
+    if args == "wishlist":
+        await cmd_wishlist(message, db, state)
         return
 
     await message.answer(
@@ -197,6 +275,32 @@ async def cmd_my_games(message: Message, db: Database, state: FSMContext) -> Non
     await _send_my_games(message, db)
 
 
+@router.message(Command("wishlist", "wish"))
+async def cmd_wishlist(message: Message, db: Database, state: FSMContext) -> None:
+    await state.clear()
+    if message.from_user is None:
+        return
+
+    games = await db.get_user_active_games(message.from_user.id)
+    if not games:
+        await message.answer(
+            "Ви поки не берете участь у жодній активній грі Таємного Санти.\n"
+            "Приєднайтеся до гри у груповому чаті — і зможете заповнити вішліст!"
+        )
+        return
+
+    if len(games) == 1:
+        await _prompt_wishlist_editor(
+            message, db, state, games[0].game.id, message.from_user.id
+        )
+        return
+
+    await message.answer(
+        "🎁 Оберіть гру, для якої хочете додати або змінити вішліст:",
+        reply_markup=wishlist_game_picker_keyboard(games),
+    )
+
+
 @router.message(Command("help"))
 async def cmd_help(message: Message) -> None:
     await message.answer(
@@ -208,7 +312,8 @@ async def cmd_help(message: Message) -> None:
         "• /cancelgame — скасувати поточну гру\n\n"
         "<b>Команди в особистих повідомленнях:</b>\n"
         "• /my — мої активні ігри, підопічні та анонімний чат\n"
-        "• /cancel — скасувати введення анонімного повідомлення"
+        "• /wishlist — додати або змінити свій вішліст (бачить лише твій Санта)\n"
+        "• /cancel — скасувати введення повідомлення або вішліста"
     )
 
 
@@ -235,7 +340,115 @@ async def cb_cancel_anon(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     await callback.answer("Скасовано.")
     if callback.message:
-        await callback.message.answer("Надсилання повідомлення скасовано.")
+        await callback.message.answer("Дію скасовано.")
+
+
+@router.callback_query(F.data.startswith("wishlist:"))
+async def cb_edit_wishlist(
+    callback: CallbackQuery, db: Database, state: FSMContext
+) -> None:
+    if not callback.data or callback.message is None:
+        return
+
+    game_id = _parse_game_id(callback.data, "wishlist:")
+    if game_id is None:
+        await callback.answer("Некоректні дані кнопки.", show_alert=True)
+        return
+
+    opened = await _prompt_wishlist_editor(
+        callback.message, db, state, game_id, callback.from_user.id
+    )
+    if not opened:
+        await callback.answer(
+            "Ця гра вже не активна або ви не є її учасником.", show_alert=True
+        )
+        return
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("clear_wishlist:"))
+async def cb_clear_wishlist(
+    callback: CallbackQuery, bot: Bot, db: Database, state: FSMContext
+) -> None:
+    if not callback.data or callback.message is None:
+        return
+
+    game_id = _parse_game_id(callback.data, "clear_wishlist:")
+    if game_id is None:
+        await callback.answer("Некоректні дані кнопки.", show_alert=True)
+        return
+
+    updated = await db.set_wishlist(game_id, callback.from_user.id, None)
+    await state.clear()
+    if not updated:
+        await callback.answer("Гра не знайдена.", show_alert=True)
+        return
+
+    await _notify_santa_of_wishlist(bot, db, game_id, callback.from_user.id)
+    await callback.answer("Вішліст очищено.")
+    await callback.message.answer(
+        "🗑️ Ваш вішліст очищено. Ви можете заповнити його знову командою /wishlist."
+    )
+
+
+@router.message(WishlistStates.waiting_wishlist_text)
+async def handle_wishlist_text(
+    message: Message, bot: Bot, db: Database, state: FSMContext
+) -> None:
+    if message.from_user is None:
+        return
+
+    data = await state.get_data()
+    game_id = data.get("game_id")
+    if not isinstance(game_id, int):
+        await state.clear()
+        await message.answer("Сесія застаріла. Натисніть /wishlist і спробуйте знову.")
+        return
+
+    text = (message.text or "").strip()
+    if not text:
+        await message.answer(
+            "Надішліть побажання саме текстом (або натисніть «Скасувати»).",
+            reply_markup=cancel_input_keyboard(),
+        )
+        return
+
+    if len(text) > WISHLIST_MAX_LEN:
+        await message.answer(
+            f"Вішліст занадто довгий (максимум {WISHLIST_MAX_LEN} символів). Скоротіть текст і надішліть знову.",
+            reply_markup=cancel_input_keyboard(),
+        )
+        return
+
+    game = await db.get_game(game_id)
+    if not game or game.status not in ("open", "drawn"):
+        await state.clear()
+        await message.answer("Ця гра вже завершена або скасована.")
+        return
+
+    saved = await db.set_wishlist(game_id, message.from_user.id, text)
+    await state.clear()
+    if not saved:
+        await message.answer("Ви не є учасником цієї гри.")
+        return
+
+    notified_santa = False
+    if game.status == "drawn":
+        notified_santa = await _notify_santa_of_wishlist(
+            bot, db, game_id, message.from_user.id
+        )
+
+    extra = (
+        "\n🔔 Я вже надіслав оновлення вашому Таємному Санті в особисті!"
+        if notified_santa
+        else "\nПісля жеребкування його побачить <b>тільки ваш Таємний Санта</b>!"
+    )
+    await message.answer(
+        f"✅ <b>Вішліст збережено!</b>\n\n"
+        f"<blockquote>{escape(text)}</blockquote>"
+        f"{extra}",
+        reply_markup=open_game_dm_keyboard(game_id),
+    )
 
 
 @router.callback_query(F.data.startswith("ask:"))

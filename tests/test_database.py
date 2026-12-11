@@ -140,6 +140,45 @@ class TestDatabase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(backup.original_photo, b"\xff\xd8\xffdemo")
         self.assertIsNone(await self.db.get_active_theme(-777))
 
+    async def test_wishlist_visible_only_to_santa(self) -> None:
+        game = await self.db.create_game(-999, "Сім'я", "Новий рік", 1)
+        await self.db.add_participant(game.id, 1, "Аня", "anya")
+        await self.db.add_participant(game.id, 2, "Богдан", None)
+        await self.db.add_participant(game.id, 3, "Віка", "vika")
+
+        # User 2 sets wishlist before draw
+        self.assertTrue(await self.db.set_wishlist(game.id, 2, "Хочу теплі шкарпетки і каву"))
+        # Deterministic cycle: 1 -> 2 -> 3 -> 1 (so 1 is Santa for 2; 3 is NOT Santa for 2)
+        self.assertTrue(await self.db.save_draw(game.id, {1: 2, 2: 3, 3: 1}))
+
+        # Santa (1) sees receiver (2)'s wishlist
+        santa_view = await self.db.get_assignment_for_santa(game.id, 1)
+        self.assertIsNotNone(santa_view)
+        assert santa_view is not None
+        self.assertEqual(santa_view.receiver.wishlist, "Хочу теплі шкарпетки і каву")
+
+        # Another player (3, whose target is 1) does NOT see user 2's wishlist
+        other_games = await self.db.get_user_active_games(3)
+        self.assertEqual(len(other_games), 1)
+        self.assertIsNotNone(other_games[0].receiver)
+        assert other_games[0].receiver is not None
+        self.assertIsNone(other_games[0].receiver.wishlist)
+
+        # Updating wishlist after draw is visible via reverse lookup for Santa notification
+        self.assertTrue(await self.db.set_wishlist(game.id, 2, "Або крутий термос"))
+        rev_view = await self.db.get_santa_for_receiver(game.id, 2)
+        self.assertIsNotNone(rev_view)
+        assert rev_view is not None
+        self.assertEqual(rev_view.giver.user_id, 1)
+        self.assertEqual(rev_view.receiver.wishlist, "Або крутий термос")
+
+        # Clearing wishlist works cleanly
+        self.assertTrue(await self.db.set_wishlist(game.id, 2, None))
+        p2 = await self.db.get_participant(game.id, 2)
+        self.assertIsNotNone(p2)
+        assert p2 is not None
+        self.assertIsNone(p2.wishlist)
+
 
 if __name__ == "__main__":
     unittest.main()

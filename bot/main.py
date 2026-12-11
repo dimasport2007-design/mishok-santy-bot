@@ -33,6 +33,7 @@ async def _register_commands(bot: Bot) -> None:
         commands=[
             BotCommand(command="start", description="Запустити бота"),
             BotCommand(command="my", description="Мої ігри, підопічний і анонімний чат"),
+            BotCommand(command="wishlist", description="Мій вішліст (бачить лише мій Санта)"),
             BotCommand(command="cancel", description="Скасувати введення повідомлення"),
             BotCommand(command="help", description="Довідка по командах"),
         ],

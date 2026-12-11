@@ -1,9 +1,15 @@
 import unittest
 
-from bot.analyzer import analyze_message, compute_sin_score
+from bot.analyzer import COMMON_TYPOS, analyze_message, compute_sin_score
 
 
 class TestAnalyzer(unittest.TestCase):
+    def test_typo_dictionary_size_and_integrity(self) -> None:
+        self.assertGreaterEqual(len(COMMON_TYPOS), 1100)
+        for typo, fix in COMMON_TYPOS.items():
+            self.assertEqual(typo, typo.lower())
+            self.assertNotEqual(typo, fix.lower())
+
     def test_detects_typos_across_ua_ru_en(self) -> None:
         res_ua = analyze_message("Нажаль будьласка зроби це")
         self.assertEqual(

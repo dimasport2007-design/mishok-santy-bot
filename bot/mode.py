@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from pathlib import Path
@@ -173,37 +174,53 @@ async def apply_bot_persona(bot: Bot, mode: BotMode) -> dict[str, bool]:
         )
         avatar_path = SANTA_AVATAR_PATH
 
-    try:
-        await register_mode_commands(bot, mode)
-        results["commands"] = True
-    except TelegramAPIError as exc:
-        logger.warning("Failed to update bot commands for mode %s: %s", mode, exc)
+    async def _do_commands() -> None:
+        try:
+            await register_mode_commands(bot, mode)
+            results["commands"] = True
+        except TelegramAPIError as exc:
+            logger.warning("Failed to update bot commands for mode %s: %s", mode, exc)
 
-    try:
-        await bot.set_my_name(name=name)
-        results["name"] = True
-    except TelegramAPIError as exc:
-        logger.warning("Failed to update bot name for mode %s: %s", mode, exc)
+    async def _do_name() -> None:
+        try:
+            await bot.set_my_name(name=name, request_timeout=8)
+            results["name"] = True
+        except TelegramAPIError as exc:
+            logger.warning("Failed to update bot name for mode %s: %s", mode, exc)
 
-    try:
-        await bot.set_my_short_description(short_description=short_desc)
-        results["about"] = True
-    except TelegramAPIError as exc:
-        logger.warning("Failed to update bot short description for mode %s: %s", mode, exc)
+    async def _do_about() -> None:
+        try:
+            await bot.set_my_short_description(
+                short_description=short_desc, request_timeout=8
+            )
+            results["about"] = True
+        except TelegramAPIError as exc:
+            logger.warning("Failed to update bot short description for mode %s: %s", mode, exc)
 
-    try:
-        await bot.set_my_description(description=desc)
-        results["description"] = True
-    except TelegramAPIError as exc:
-        logger.warning("Failed to update bot description for mode %s: %s", mode, exc)
+    async def _do_desc() -> None:
+        try:
+            await bot.set_my_description(description=desc, request_timeout=8)
+            results["description"] = True
+        except TelegramAPIError as exc:
+            logger.warning("Failed to update bot description for mode %s: %s", mode, exc)
 
-    if avatar_path.exists():
+    async def _do_photo() -> None:
+        if not avatar_path.exists():
+            return
         try:
             await bot.set_my_profile_photo(
-                photo=InputProfilePhotoStatic(photo=FSInputFile(avatar_path))
+                photo=InputProfilePhotoStatic(photo=FSInputFile(avatar_path)),
+                request_timeout=12,
             )
             results["photo"] = True
         except TelegramAPIError as exc:
             logger.warning("Failed to update bot profile photo for mode %s: %s", mode, exc)
 
+    await asyncio.gather(
+        _do_commands(),
+        _do_name(),
+        _do_about(),
+        _do_desc(),
+        _do_photo(),
+    )
     return results

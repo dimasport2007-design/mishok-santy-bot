@@ -10,7 +10,7 @@ from bot.mode import SWITCH_PIN, apply_bot_persona, is_bot_owner
 router = Router(name="switch")
 
 
-@router.message(Command("switchbot", ignore_case=True))
+@router.message(Command("switchbot", "swichbot", "switch_bot", ignore_case=True))
 async def cmd_switchbot(
     message: Message,
     command: CommandObject,

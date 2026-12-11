@@ -461,7 +461,7 @@ async def cb_bs_peek_own_board(callback: CallbackQuery, bot: Bot) -> None:
                 f"🚢 <b>Твоє поле у грі проти {opp_name}</b> "
                 f"({my_board.remaining_hp()}/20 ❤️, кор.: {my_board.remaining_ships()}):\n\n"
                 f"{my_board.render_labeled_grid(reveal=True)}\n"
-                "<i>🟦 вода • 🟩 корабель • ⬜ мимо • 🔥 поранено • 💥 потоплено</i>"
+                "<i>🌊 вода • 🟩 корабель • ⬜ мимо • 🔥 поранено • 💥 потоплено</i>"
             ),
         )
         await callback.answer("Надіслав твоє поле в особисті! 📩")

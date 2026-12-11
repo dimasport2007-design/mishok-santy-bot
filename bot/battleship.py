@@ -190,10 +190,10 @@ class Board:
                 return "💥"
             if (r, c) in self.shots:
                 return "🔥"
-            return "🟩" if reveal else "🟦"
+            return "🟩" if reveal else "🌊"
         if (r, c) in self.shots:
             return "⬜"
-        return "🟦"
+        return "🌊"
 
     def render_labeled_grid(self, reveal: bool = False) -> str:
         lines = [f"⚓{COL_EMOJI_HEADER}"]
@@ -413,7 +413,7 @@ class BattleshipMatch:
             f"🚢 <b>{p2}</b>: {self.board2.remaining_hp()}/20 ❤️ (кор.: {self.board2.remaining_ships()})\n\n"
             f"<b>Поле {defender}:</b>\n"
             f"{grid}\n"
-            "<i>🟦 вода • ⬜ мимо • 🔥 поранено • 💥 потоплено</i>\n\n"
+            "<i>🌊 вода • ⬜ мимо • 🔥 поранено • 💥 потоплено</i>\n\n"
             f"📜 {self.last_log}\n"
             f"🎯 Хід: <b>{active}</b> — {prompt}"
         )
@@ -448,7 +448,7 @@ class BattleshipMatch:
         return (
             f"⚓ <b>Розстановка флоту (10×10)</b> vs <b>{enemy}</b>\n\n"
             f"{grid}\n"
-            "<i>🟦 вода • 🟩 твій корабель</i>"
+            "<i>🌊 вода • 🟩 твій корабель</i>"
             f"{notice_line}"
             f"{status_line}"
         )
@@ -590,9 +590,9 @@ class BattleshipMatch:
             turn_line = f"⏳ Зараз хід <b>{opp_name}</b>… (можеш поки переглядати своє поле!)"
 
         legend = (
-            "<i>🟦 вода • 🟩 корабель • ⬜ мимо • 🔥 поранено • 💥 потоплено</i>"
+            "<i>🌊 вода • 🟩 корабель • ⬜ мимо • 🔥 поранено • 💥 потоплено</i>"
             if view == "own"
-            else "<i>🟦 вода • ⬜ мимо • 🔥 поранено • 💥 потоплено</i>"
+            else "<i>🌊 вода • ⬜ мимо • 🔥 поранено • 💥 потоплено</i>"
         )
         return (
             f"⚓ <b>Морський бій (10×10)</b> vs <b>{opp_name}</b>\n"

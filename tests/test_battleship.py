@@ -70,6 +70,50 @@ class TestBattleship(unittest.TestCase):
             self.assertLessEqual(len(row), 8)
         self.assertEqual(len(board.render_labeled_grid().splitlines()), BOARD_SIZE + 1)
 
+    def test_manual_placement_autofill_and_dm_views(self) -> None:
+        b = Board.empty()
+        self.assertEqual(b.next_ship_length(), 4)
+        # Out of bounds horizontally at col 8
+        self.assertFalse(b.place_ship(0, 8, 4, horizontal=True))
+        # Valid 4-cell horizontal ship at A1..D1
+        self.assertTrue(b.place_ship(0, 0, 4, horizontal=True))
+        self.assertEqual(b.next_ship_length(), 3)
+        # Diagonal touch at E2 (row 1, col 4) must be rejected
+        self.assertFalse(b.place_ship(1, 4, 3, horizontal=True))
+        # Valid 3-cell vertical ship at A3..A5
+        self.assertTrue(b.place_ship(2, 0, 3, horizontal=False))
+        self.assertTrue(b.undo_last_ship())
+        self.assertEqual(len(b.ships), 1)
+
+        # Autofill remaining 9 ships cleanly
+        self.assertTrue(b.autofill_remaining())
+        self.assertTrue(b.is_fleet_complete())
+        self.assertEqual(b.remaining_hp(), 20)
+
+        match = BattleshipMatch(
+            match_id="dm1234",
+            chat_id=-100,
+            p1_id=10,
+            p1_name="Дмитро",
+            p2_id=20,
+            p2_name="Ваня",
+            mode="dm",
+            stage="playing",
+            turn_user_id=10,
+        )
+        # Setup & battle keyboards respect Telegram's 8-buttons-per-row limit
+        for row in match.build_dm_setup_keyboard(10).inline_keyboard:
+            self.assertLessEqual(len(row), 8)
+        for row in match.build_dm_battle_keyboard(10).inline_keyboard:
+            self.assertLessEqual(len(row), 8)
+
+        # Toggle between enemy and own view
+        self.assertIn("ПОЛЕ СУПЕРНИКА", match.render_dm_battle_text(10))
+        match.set_view(10, "own")
+        self.assertIn("ТВОЄ ПОЛЕ", match.render_dm_battle_text(10))
+        for row in match.build_dm_battle_keyboard(10).inline_keyboard:
+            self.assertLessEqual(len(row), 8)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -164,6 +164,19 @@ class Board:
     def is_ship_sunk(self, ship: set[tuple[int, int]]) -> bool:
         return ship.issubset(self.shots)
 
+    def _mark_ship_perimeter(self, ship: set[tuple[int, int]]) -> None:
+        """Auto-mark all cells surrounding a sunk ship as misses (no ship can touch it)."""
+        for sr, sc in ship:
+            for dr in (-1, 0, 1):
+                for dc in (-1, 0, 1):
+                    nr, nc = sr + dr, sc + dc
+                    if (
+                        0 <= nr < BOARD_SIZE
+                        and 0 <= nc < BOARD_SIZE
+                        and (nr, nc) not in ship
+                    ):
+                        self.shots.add((nr, nc))
+
     def shoot(self, r: int, c: int) -> ShotOutcome:
         if (r, c) in self.shots:
             return "repeat"
@@ -172,6 +185,7 @@ class Board:
         if ship is None:
             return "miss"
         if self.is_ship_sunk(ship):
+            self._mark_ship_perimeter(ship)
             return "sunk"
         return "hit"
 

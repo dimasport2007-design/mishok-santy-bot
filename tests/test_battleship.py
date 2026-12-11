@@ -48,11 +48,42 @@ class TestBattleship(unittest.TestCase):
         self.assertEqual(board.shoot(2, 2), "miss")
         self.assertEqual(board.shoot(2, 2), "repeat")
         self.assertEqual(board.shoot(0, 0), "hit")
+        # Not sunk yet -> perimeter around (0, 0) stays unmarked
+        self.assertEqual(board.cell_symbol(1, 0), "🌊")
         self.assertEqual(board.shoot(0, 1), "sunk")
+        # Sunk 2-deck corner ship -> all 4 surrounding cells become ⬜
+        for cell in ((0, 2), (1, 0), (1, 1), (1, 2)):
+            self.assertEqual(board.cell_symbol(*cell), "⬜")
+            self.assertEqual(board.shoot(*cell), "repeat")
         self.assertEqual(board.remaining_hp(), 1)
         self.assertEqual(board.remaining_ships(), 1)
         self.assertEqual(board.shoot(5, 5), "sunk")
+        # Sunk 1-deck center ship -> all 8 surrounding cells become ⬜
+        for dr in (-1, 0, 1):
+            for dc in (-1, 0, 1):
+                if dr == 0 and dc == 0:
+                    self.assertEqual(board.cell_symbol(5, 5), "💥")
+                else:
+                    self.assertEqual(board.cell_symbol(5 + dr, 5 + dc), "⬜")
         self.assertEqual(board.remaining_hp(), 0)
+
+        # Sunk 4-deck ship in the interior -> all 14 perimeter cells become ⬜
+        b4 = Board(ships=[{(4, 3), (4, 4), (4, 5), (4, 6)}])
+        for c in (3, 4, 5):
+            self.assertEqual(b4.shoot(4, c), "hit")
+        self.assertEqual(b4.shoot(4, 6), "sunk")
+        expected_halo = {
+            (r, c)
+            for r in (3, 4, 5)
+            for c in range(2, 8)
+            if not (r == 4 and 3 <= c <= 6)
+        }
+        self.assertEqual(len(expected_halo), 14)
+        for cell in expected_halo:
+            self.assertEqual(b4.cell_symbol(*cell), "⬜")
+        # Cells outside the perimeter remain untouched water
+        self.assertEqual(b4.cell_symbol(2, 4), "🌊")
+        self.assertEqual(b4.cell_symbol(4, 1), "🌊")
 
         match = BattleshipMatch(
             match_id="abc123",

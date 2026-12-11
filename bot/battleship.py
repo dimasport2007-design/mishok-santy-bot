@@ -12,6 +12,9 @@ BOARD_SIZE = 10
 # Classic 10x10 fleet: 1x4, 2x3, 3x2, 4x1 (10 ships, 20 HP total)
 FLEET_SIZES = (4, 3, 3, 2, 2, 2, 1, 1, 1, 1)
 COL_LABELS = ("A", "B", "C", "D", "E", "F", "G", "H", "I", "J")
+# Zero-width space between Regional Indicator emojis prevents them from combining into country flags
+COL_EMOJI_HEADER = "\u200b".join(("🇦", "🇧", "🇨", "🇩", "🇪", "🇫", "🇬", "🇭", "🇮", "🇯"))
+ROW_EMOJIS = ("1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟")
 COORD_RE = re.compile(r"^\s*([A-Ja-j])\s*(10|[1-9])\s*$")
 
 ShotOutcome = Literal["repeat", "miss", "hit", "sunk"]
@@ -181,19 +184,18 @@ class Board:
                 return "💥"
             if (r, c) in self.shots:
                 return "🔥"
-            return "🚢" if reveal else "🌊"
+            return "🟩" if reveal else "🟦"
         if (r, c) in self.shots:
-            return "⚪"
-        return "🌊"
+            return "⬜"
+        return "🟦"
 
     def render_labeled_grid(self, reveal: bool = False) -> str:
-        header = "   " + " ".join(COL_LABELS)
-        lines = [header]
+        lines = [f"⚓{COL_EMOJI_HEADER}"]
         for r in range(BOARD_SIZE):
             row_cells = "".join(
                 self.cell_symbol(r, c, reveal=reveal) for c in range(BOARD_SIZE)
             )
-            lines.append(f"{r + 1:>2} {row_cells}")
+            lines.append(f"{ROW_EMOJIS[r]}{row_cells}")
         return "\n".join(lines)
 
 
@@ -404,7 +406,8 @@ class BattleshipMatch:
             f"🚢 <b>{p1}</b>: {self.board1.remaining_hp()}/20 ❤️ (кор.: {self.board1.remaining_ships()})\n"
             f"🚢 <b>{p2}</b>: {self.board2.remaining_hp()}/20 ❤️ (кор.: {self.board2.remaining_ships()})\n\n"
             f"<b>Поле {defender}:</b>\n"
-            f"<pre>{grid}</pre>\n"
+            f"{grid}\n"
+            "<i>🟦 вода • ⬜ мимо • 🔥 поранено • 💥 потоплено</i>\n\n"
             f"📜 {self.last_log}\n"
             f"🎯 Хід: <b>{active}</b> — {prompt}"
         )
@@ -438,7 +441,8 @@ class BattleshipMatch:
         notice_line = f"\n⚠️ {escape(notice)}\n" if notice else "\n"
         return (
             f"⚓ <b>Розстановка флоту (10×10)</b> vs <b>{enemy}</b>\n\n"
-            f"<pre>{grid}</pre>"
+            f"{grid}\n"
+            "<i>🟦 вода • 🟩 твій корабель</i>"
             f"{notice_line}"
             f"{status_line}"
         )
@@ -579,12 +583,18 @@ class BattleshipMatch:
         else:
             turn_line = f"⏳ Зараз хід <b>{opp_name}</b>… (можеш поки переглядати своє поле!)"
 
+        legend = (
+            "<i>🟦 вода • 🟩 корабель • ⬜ мимо • 🔥 поранено • 💥 потоплено</i>"
+            if view == "own"
+            else "<i>🟦 вода • ⬜ мимо • 🔥 поранено • 💥 потоплено</i>"
+        )
         return (
             f"⚓ <b>Морський бій (10×10)</b> vs <b>{opp_name}</b>\n"
             f"🚢 Твій флот: <b>{my_board.remaining_hp()}/20 ❤️</b> (кор.: {my_board.remaining_ships()})\n"
             f"🎯 Флот ворога: <b>{opp_board.remaining_hp()}/20 ❤️</b> (кор.: {opp_board.remaining_ships()})\n\n"
             f"{board_title}\n"
-            f"<pre>{grid}</pre>\n"
+            f"{grid}\n"
+            f"{legend}\n\n"
             f"📜 {self.last_log}\n"
             f"{turn_line}"
         )
@@ -672,6 +682,6 @@ class BattleshipMatch:
         return (
             f"🏆 <b>МОРСЬКИЙ БІЙ (10×10) ЗАВЕРШЕНО!</b>\n"
             f"Переможець: <b>{escape(winner_name)}</b> ({reason})\n\n"
-            f"🚢 <b>Флот {p1}:</b>\n<pre>{self.board1.render_labeled_grid(reveal=True)}</pre>\n"
-            f"🚢 <b>Флот {p2}:</b>\n<pre>{self.board2.render_labeled_grid(reveal=True)}</pre>"
+            f"🚢 <b>Флот {p1}:</b>\n{self.board1.render_labeled_grid(reveal=True)}\n\n"
+            f"🚢 <b>Флот {p2}:</b>\n{self.board2.render_labeled_grid(reveal=True)}"
         )
